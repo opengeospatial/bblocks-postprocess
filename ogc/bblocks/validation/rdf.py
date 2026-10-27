@@ -11,6 +11,7 @@ import pyshacl
 from ogc.na.util import is_url, copy_triples
 from pyparsing import ParseBaseException
 from pyshacl.errors import ReportableRuntimeError
+from pyshacl.graph_abstraction import DataGraph
 from rdflib import Graph
 from rdflib.plugin import PluginException
 from rdflib.term import Node, URIRef, BNode
@@ -73,10 +74,29 @@ def _parse_closure_source(graph: Graph, source: str | Path):
 
 def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
         -> tuple[bool, Graph, str, dict[pyshacl.Shape, Sequence[Node]]]:
-    validator = pyshacl.Validator(g, shacl_graph=s, ont_graph=ont_graph, options={
-        'advanced': True
-    })
-    focus_nodes: dict[pyshacl.Shape, Sequence[Node]] = {shape: shape.focus_nodes(g)
+    # pyshacl.Validator requires its data graph wrapped in a DataGraph
+    data_graph = DataGraph.from_rdflib(g)
+
+    validator_data_graph = data_graph
+    validator_ont_graph = ont_graph
+    validator_options = {'advanced': True}
+    if ont_graph is not None and len(ont_graph):
+        # Since pyshacl 0.22, ont_graph only contributes RDFS/OWL axioms (classes, properties and
+        # relationships) to the data graph, so closure instance data (e.g. skos:Concept members
+        # checked through sh:class) would be lost. Mix the whole closure into a private copy of
+        # the data instead, as earlier pyshacl versions did. The copy is ours to modify, so
+        # SHACL-AF rules can run in place without pyshacl cloning it again.
+        mixed = Graph()
+        copy_triples(g, mixed)
+        copy_triples(ont_graph, mixed)
+        validator_data_graph = DataGraph.from_rdflib(mixed)
+        validator_ont_graph = None
+        validator_options['inplace'] = True
+
+    validator = pyshacl.Validator(validator_data_graph, shacl_graph=s, ont_graph=validator_ont_graph,
+                                  options=validator_options)
+    # Focus nodes are reported against the example's own data, not the mixed-in closure
+    focus_nodes: dict[pyshacl.Shape, Sequence[Node]] = {shape: shape.focus_nodes(data_graph)
                                                         for shape in validator.shacl_graph.shapes
                                                         if not shape.is_property_shape}
     conforms, shacl_result, shacl_report = validator.run()
