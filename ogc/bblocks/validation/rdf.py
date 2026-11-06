@@ -456,6 +456,7 @@ class RdfValidator(Validator):
                  file_format: str | None = None,
                  resource_url: str | None = None,
                  shacl_allow_warnings: bool = True,
+                 allow_empty_graph: bool = False,
                  **kwargs) -> bool | None:
         graph = self._load_graph(filename, output_filename, report,
                                  contents, base_uri, prefixes, file_format=file_format,
@@ -476,10 +477,15 @@ class RdfValidator(Validator):
                         f.write('# Empty Turtle file\n')
                 report.add_uplifted_file('ttl', ttl_fn, graph.serialize(format='ttl'))
 
+                # An empty graph is an error unless the example declares it as expected
+                # (allow-empty-graph), in which case it is a warning, independent of shacl.allow-warnings
                 report.add_entry(ValidationReportEntry(
                     section=ValidationReportSection.FILES,
-                    message=f"{'O' if graph else '**Empty** o'}utput Turtle {ttl_fn.name} created",
-                    is_error=not graph,
+                    message=f"{'O' if graph else '**Empty** o'}utput Turtle {ttl_fn.name} created"
+                            + (" (empty graph allowed by the example's allow-empty-graph)"
+                               if not graph and allow_empty_graph else ''),
+                    is_error=not graph and not allow_empty_graph,
+                    severity=ValidationItemSeverity.WARNING if not graph and allow_empty_graph else None,
                     payload={
                         'op': 'ttl-create',
                         'empty': not graph,

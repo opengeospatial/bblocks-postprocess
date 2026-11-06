@@ -320,7 +320,8 @@ def _validate_resource(bblock: BuildingBlock,
                        file_format: str | None = None,
                        bblocks_register: BuildingBlockRegister | None = None,
                        validation_resources: list[dict] | None = None,
-                       shacl_allow_warnings: bool = True) -> ValidationReportItem | None:
+                       shacl_allow_warnings: bool = True,
+                       allow_empty_graph: bool = False) -> ValidationReportItem | None:
     if require_fail is None:
         require_fail = filename.stem.endswith('-fail') and not example_index
 
@@ -360,7 +361,8 @@ def _validate_resource(bblock: BuildingBlock,
                                         bblock=bblock,
                                         bblocks_register=bblocks_register,
                                         validation_resources=validation_resources,
-                                        shacl_allow_warnings=shacl_allow_warnings)
+                                        shacl_allow_warnings=shacl_allow_warnings,
+                                        allow_empty_graph=allow_empty_graph)
             any_validator_run = any_validator_run or (result is not False)
 
     except Exception as unknown_exc:
@@ -630,6 +632,7 @@ def validate_test_resources(bblock: BuildingBlock,
                     bblocks_register=bblocks_register,
                     validation_resources=bblock.validation_resources,
                     shacl_allow_warnings=shacl_allow_warnings,
+                    allow_empty_graph=bool(example.get('allow-empty-graph', False)),
                 )
                 if example_result:
                     all_results.append(example_result)

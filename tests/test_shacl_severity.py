@@ -179,3 +179,30 @@ def test_html_report_marks_warnings(tmp_path):
     write_report([rep], report_fn=out)
     html = out.read_text()
     assert 'Passed with warnings' in html and 'advisory-msg' in html
+
+
+def _validate_empty(tmp_path, allow_empty, shacl_allow_warnings=True):
+    validator = RdfValidator.__new__(RdfValidator)
+    validator.shacl_graphs = {}
+    validator.shacl_errors = []
+    validator._load_graph = lambda *a, **kw: Graph()
+    item = ValidationReportItem(ValidationItemSource(
+        type=ValidationItemSourceType.EXAMPLE, filename=tmp_path / 'e.json', example_index=(1, 1)))
+    validator.validate(tmp_path / 'e.json', tmp_path / 'e.json', item, contents='{"@id": "x"}',
+                       allow_empty_graph=allow_empty, shacl_allow_warnings=shacl_allow_warnings)
+    (entry,) = [e for e in item._sections[ValidationReportSection.FILES]
+                if (e.payload or {}).get('op') == 'ttl-create']
+    return item, entry
+
+
+def test_empty_graph_is_an_error_by_default(tmp_path):
+    item, entry = _validate_empty(tmp_path, allow_empty=False)
+    assert entry.is_error and entry.severity is None and item.failed
+
+
+@pytest.mark.parametrize('shacl_allow', [True, False])
+def test_allowed_empty_graph_is_a_warning_independent_of_shacl_setting(tmp_path, shacl_allow):
+    item, entry = _validate_empty(tmp_path, allow_empty=True, shacl_allow_warnings=shacl_allow)
+    assert not entry.is_error and entry.severity == Sev.WARNING
+    assert 'allow-empty-graph' in entry.message
+    assert not item.failed and item.has_warnings
