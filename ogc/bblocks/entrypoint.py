@@ -26,7 +26,7 @@ from ogc.na import ingest_json, update_vocabs
 
 import jsonschema
 
-from ogc.bblocks.util import get_github_repo, load_yaml, get_schema
+from ogc.bblocks.util import get_github_repo, load_yaml, get_schema, resolve_shacl_allow_warnings
 
 MAIN_BBR = 'https://opengeospatial.github.io/bblocks/register.json'
 DEFAULT_IMPORT_MARKER = 'default'
@@ -148,6 +148,12 @@ if __name__ == '__main__':
     )
 
     parser.add_argument(
+        '--shacl-allow-warnings',
+        default='false',
+        help='Allow SHACL advisory results (sh:Warning and sh:Info) to pass the build; default is false which fails on any non-conformance (including advisories)',
+    )
+
+    parser.add_argument(
         '--log-level',
         default='INFO',
         help='Logging level (DEBUG, INFO, WARNING, ERROR)',
@@ -168,6 +174,7 @@ if __name__ == '__main__':
     clean = args.clean in ('true', 'on', 'yes', '1')
     deploy_viewer = args.deploy_viewer in ('true', 'on', 'yes', '1')
     enable_sparql = args.enable_sparql in ('true', 'on', 'yes', '1')
+    shacl_allow_warnings = args.shacl_allow_warnings in ('true', 'on', 'yes', '1')
     bb_config_file = Path(args.config_file) if args.config_file else None
 
     if version_file.is_file():
@@ -290,6 +297,8 @@ if __name__ == '__main__':
         if sparql_conf and sparql_conf.get('query'):
             register_additional_metadata['sparqlEndpoint'] = sparql_conf['query']
         schema_oas30_downcompile = bb_config.get('schema-oas30-downcompile', False)
+        # shacl.allow-warnings: config overrides CLI flag (local default is in shacl_allow_warnings above)
+        shacl_allow_warnings = resolve_shacl_allow_warnings(shacl_allow_warnings, bb_config)
 
     viewer_config = {}
     if bb_config:
@@ -409,6 +418,7 @@ if __name__ == '__main__':
                         default_license=bb_config.get('license') if bb_config else None,
                         schemas_oas30_downcompile=schema_oas30_downcompile,
                         local_url_mappings=local_url_mappings,
+                        shacl_allow_warnings=shacl_allow_warnings,
                         links=[
                             {
                                 'rel': 'self',

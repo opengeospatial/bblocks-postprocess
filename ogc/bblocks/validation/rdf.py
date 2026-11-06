@@ -18,7 +18,7 @@ from rdflib.term import Node, URIRef, BNode
 
 from ogc.bblocks.models import BuildingBlock, BuildingBlockRegister
 from ogc.bblocks.validation import Validator, ValidationItemSourceType, ValidationReportSection, ValidationReportEntry, \
-    ValidationReportItem, uplift
+    ValidationReportItem, ValidationItemSeverity, uplift
 from ogc.bblocks.validation.uplift import Uplifter
 from ogc.bblocks.util import load_yaml, load_file, PathOrUrl
 
@@ -101,6 +101,31 @@ def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
                                                         if not shape.is_property_shape}
     conforms, shacl_result, shacl_report = validator.run()
     return conforms, shacl_result, shacl_report, focus_nodes
+
+
+_SHACL_SEVERITY = {
+    URIRef('http://www.w3.org/ns/shacl#Violation'): ValidationItemSeverity.ERROR,
+    URIRef('http://www.w3.org/ns/shacl#Warning'): ValidationItemSeverity.WARNING,
+    URIRef('http://www.w3.org/ns/shacl#Info'): ValidationItemSeverity.INFO,
+}
+
+
+_SH_RESULT_SEVERITY = URIRef('http://www.w3.org/ns/shacl#resultSeverity')
+_SEVERITY_PRIORITY = {ValidationItemSeverity.ERROR: 3, ValidationItemSeverity.WARNING: 2, ValidationItemSeverity.INFO: 1}
+
+
+def max_shacl_severity(results_graph: Graph) -> ValidationItemSeverity | None:
+    """Highest sh:resultSeverity among sh:ValidationResult nodes, or None if there are none."""
+
+    best = None
+    for severity in results_graph.objects(predicate=_SH_RESULT_SEVERITY):
+        sev = _SHACL_SEVERITY.get(severity)
+        if sev is None:
+            # Unknown/custom severity IRI -> fail-safe to ERROR
+            return ValidationItemSeverity.ERROR
+        if best is None or _SEVERITY_PRIORITY[sev] > _SEVERITY_PRIORITY[best]:
+            best = sev
+    return best
 
 
 def format_node(g: Graph, n: Node):
@@ -430,6 +455,7 @@ class RdfValidator(Validator):
                  prefixes: dict[str, str] | None = None,
                  file_format: str | None = None,
                  resource_url: str | None = None,
+                 shacl_allow_warnings: bool = False,
                  **kwargs) -> bool | None:
         graph = self._load_graph(filename, output_filename, report,
                                  contents, base_uri, prefixes, file_format=file_format,
@@ -532,14 +558,23 @@ class RdfValidator(Validator):
                     shacl_conforms, shacl_result, shacl_report, focus_nodes = shacl_validate(
                         graph, shacl_graph, ont_graph=ont_graph)
 
-                    if not shacl_conforms:
+                    severity = max_shacl_severity(shacl_result)
+                    if severity is None and not shacl_conforms:
+                        # Non-conforming but no readable results: fail-safe to ERROR
+                        severity = ValidationItemSeverity.ERROR
+                    advisory_only = severity in (ValidationItemSeverity.WARNING, ValidationItemSeverity.INFO)
+                    is_error = (severity == ValidationItemSeverity.ERROR) or (advisory_only and not shacl_allow_warnings)
+                    if is_error:
                         shacl_errors_found = True
+                    elif advisory_only:
+                        logging.warning("SHACL advisory results for %s (not failing: shacl.allow-warnings)", shacl_file)
 
                     report.add_entry(ValidationReportEntry(
                         section=ValidationReportSection.SHACL,
                         message=f"Validation result for {shacl_file}:\n"
                                 f"{re.sub(r'^', '  ', shacl_report, flags=re.M)}",
-                        is_error=not shacl_conforms,
+                        is_error=is_error,
+                        severity=severity,
                         payload={
                             'op': 'shacl-report',
                             'shaclFile': str(shacl_file),
@@ -618,13 +653,13 @@ class RdfValidator(Validator):
                         }
                     ))
                     shacl_errors_found = True
-            # The validator ran regardless of the SHACL outcome (conformance or
-            # violation) - that outcome is already conveyed via the report
-            # entries above (is_error=not shacl_conforms). Returning False here
-            # would be misread by the caller as "this validator declined to
-            # run" (the convention used elsewhere, e.g. JsonValidator returning
-            # False for a non-JSON file), silently dropping a resource that
-            # actually failed SHACL validation - as expected for a -fail test -
-            # from the report.
+
+            # The validator ran regardless of the SHACL outcome; that
+            # outcome is conveyed via per-entry severity and is_error
+            # fields. Returning False here would be misread by the caller as
+            # "this validator declined to run" (the convention used elsewhere,
+            # e.g. JsonValidator returning False for a non-JSON file), silently
+            # dropping a resource that actually failed SHACL validation — as
+            # expected for a -fail test — from the report.
             return True
         return None

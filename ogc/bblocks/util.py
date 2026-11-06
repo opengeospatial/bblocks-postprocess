@@ -401,3 +401,12 @@ def load_yaml(filename: str | Path | None = None,
                     logger.warning("%s not found, using %s with alternate extension", filename, p)
                 filename = p
     return na_load_yaml(filename, content, url, safe=True)
+
+
+def resolve_shacl_allow_warnings(cli_value: bool, bb_config: dict | None) -> bool:
+    """Effective SHACL allow-warnings setting: the ``shacl.allow-warnings`` config key
+    overrides the CLI flag (same precedence as e.g. ``identifier-prefix``)."""
+    shacl_config = (bb_config or {}).get('shacl') or {}
+    if 'allow-warnings' in shacl_config:
+        return bool(shacl_config['allow-warnings'])
+    return cli_value

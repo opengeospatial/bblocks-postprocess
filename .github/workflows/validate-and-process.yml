@@ -89,6 +89,10 @@ on:
         type: string
         description: Whether to push to the SPARQL Graph Store Protocol endpoint, if configured
         default: 'true'
+      shacl_allow_warnings:
+        type: string
+        description: Whether SHACL advisory results (sh:Warning and sh:Info) are allowed to pass; the `shacl.allow-warnings` key in bblocks-config.yaml takes precedence
+        default: 'false'
       before_postprocess:
         type: string
         description: |
@@ -249,6 +253,7 @@ jobs:
           viewer_path: ${{ inputs.viewer_path }}
           skip_permissions: ${{ inputs.skip_permissions }}
           enable_sparql: ${{ inputs.enable_sparql }}
+          shacl_allow_warnings: ${{ inputs.shacl_allow_warnings }}
           sparql_username: ${{ secrets.sparql_username }}
           sparql_password: ${{ secrets.sparql_password }}
           image_tag: ${{ inputs.image_tag }}
