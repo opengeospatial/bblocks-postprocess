@@ -47,9 +47,6 @@ inputs:
   enable_sparql:
     description: Whether to push to the SPARQL Graph Store Protocol endpoint, if configured (set to false to skip pushing entirely, e.g. for PR checks)
     default: 'true'
-  shacl_allow_warnings:
-    description: Whether SHACL advisory results (sh:Warning and sh:Info) are allowed to pass; the `shacl.allow-warnings` key in bblocks-config.yaml takes precedence
-    default: 'false'
   sparql_username:
     description: SPARQL GSP push user name
     default: ''
@@ -105,7 +102,6 @@ runs:
         BBP_VIEWER_PATH: ${{ inputs.viewer_path }}
         BBP_SKIP_PERMISSIONS: ${{ inputs.skip_permissions }}
         BBP_ENABLE_SPARQL: ${{ inputs.enable_sparql }}
-        BBP_SHACL_ALLOW_WARNINGS: ${{ inputs.shacl_allow_warnings }}
         SPARQL_USERNAME: ${{ inputs.sparql_username }}
         SPARQL_PASSWORD: ${{ inputs.sparql_password }}
       # Every input is passed through env vars (rather than interpolated directly into this
@@ -129,5 +125,4 @@ runs:
           --deploy-viewer "${BBP_DEPLOY_VIEWER}" \
           --viewer-path "${BBP_VIEWER_PATH}" \
           --skip-permissions "${BBP_SKIP_PERMISSIONS}" \
-          --enable-sparql "${BBP_ENABLE_SPARQL}" \
-          --shacl-allow-warnings "${BBP_SHACL_ALLOW_WARNINGS}"
+          --enable-sparql "${BBP_ENABLE_SPARQL}"

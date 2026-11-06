@@ -449,7 +449,7 @@ def apply_transforms(bblock: BuildingBlock,
                      transform_plugins: list[dict] | None = None,
                      allowed_transform_types: set[str] | None = None,
                      plugin_validators=(),
-                     shacl_allow_warnings=False):
+                     shacl_allow_warnings=True):
 
     if not bblock.transforms:
         return

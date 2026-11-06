@@ -455,7 +455,7 @@ class RdfValidator(Validator):
                  prefixes: dict[str, str] | None = None,
                  file_format: str | None = None,
                  resource_url: str | None = None,
-                 shacl_allow_warnings: bool = False,
+                 shacl_allow_warnings: bool = True,
                  **kwargs) -> bool | None:
         graph = self._load_graph(filename, output_filename, report,
                                  contents, base_uri, prefixes, file_format=file_format,

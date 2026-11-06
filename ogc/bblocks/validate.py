@@ -211,11 +211,14 @@ def report_to_dict(bblock: BuildingBlock,
             res_item = {
                 'source': source,
                 'result': not item.failed,
+                # Passed, but with advisory (warning) results
+                'hasWarnings': not item.failed and item.has_warnings,
                 'sections': sections,
             }
             result['items'].append(res_item)
 
     result['globalErrors'] = global_errors
+    result['hasWarnings'] = any(i['hasWarnings'] for i in result['items'])
     result['counts'] = {
         'total': len(result['items']),
         'passed': len(result['items']) - failed_count,
@@ -317,7 +320,7 @@ def _validate_resource(bblock: BuildingBlock,
                        file_format: str | None = None,
                        bblocks_register: BuildingBlockRegister | None = None,
                        validation_resources: list[dict] | None = None,
-                       shacl_allow_warnings: bool = False) -> ValidationReportItem | None:
+                       shacl_allow_warnings: bool = True) -> ValidationReportItem | None:
     if require_fail is None:
         require_fail = filename.stem.endswith('-fail') and not example_index
 
@@ -401,7 +404,7 @@ def validate_transform_output(
         profile_output_base: Path,
         plugin_validators: list[PluginValidator] = (),
         additional_shacl_closures: list[str] | None = None,
-        shacl_allow_warnings: bool = False,
+        shacl_allow_warnings: bool = True,
 ) -> ValidationReportItem:
     """Validate a transform output file against a profile building block.
 
@@ -466,7 +469,7 @@ def validate_test_resources(bblock: BuildingBlock,
                             outputs_path: Path | None = None,
                             base_url: str | None = None,
                             plugin_validators: list[PluginValidator] = (),
-                            shacl_allow_warnings: bool = False) -> tuple[bool, int, dict]:
+                            shacl_allow_warnings: bool = True) -> tuple[bool, int, dict]:
     final_result = True
     test_count = 0
 

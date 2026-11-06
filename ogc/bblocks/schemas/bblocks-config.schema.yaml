@@ -62,12 +62,12 @@ properties:
     properties:
       allow-warnings:
         type: boolean
-        default: false
+        default: true
         description: >
-          When true, SHACL advisory results (sh:Warning and sh:Info) do not mark a
-          building block as failed; they appear in reports visibly marked as warnings
-          but the build passes. When false (the default), any non-conforming result
-          — including advisories — fails the block, matching pre-release behavior.
+          When true (the default), SHACL advisory results (sh:Warning and sh:Info) do not
+          mark a building block as failed; they appear in reports visibly marked as
+          warnings but the build passes. When false, any non-conforming result —
+          including advisories — fails the block.
     type: object
 
   sparql:

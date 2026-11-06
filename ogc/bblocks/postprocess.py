@@ -189,7 +189,7 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                 links: list[dict] = None,
                 viewer_config: dict | None = None,
                 default_license: dict | str | None = None,
-                shacl_allow_warnings: bool = False) -> list[dict]:
+                shacl_allow_warnings: bool = True) -> list[dict]:
 
     cwd = Path().resolve()
 

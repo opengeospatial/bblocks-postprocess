@@ -403,10 +403,8 @@ def load_yaml(filename: str | Path | None = None,
     return na_load_yaml(filename, content, url, safe=True)
 
 
-def resolve_shacl_allow_warnings(cli_value: bool, bb_config: dict | None) -> bool:
-    """Effective SHACL allow-warnings setting: the ``shacl.allow-warnings`` config key
-    overrides the CLI flag (same precedence as e.g. ``identifier-prefix``)."""
+def resolve_shacl_allow_warnings(bb_config: dict | None) -> bool:
+    """Effective ``shacl.allow-warnings`` setting from bblocks-config.yaml (default: true)."""
     shacl_config = (bb_config or {}).get('shacl') or {}
-    if 'allow-warnings' in shacl_config:
-        return bool(shacl_config['allow-warnings'])
-    return cli_value
+    value = shacl_config.get('allow-warnings')
+    return True if value is None else bool(value)

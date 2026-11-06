@@ -135,17 +135,17 @@ def test_text_report_marks_warning(tmp_path):
     assert '** Validation warning **' in fn.read_text()
 
 
-@pytest.mark.parametrize('cli,config,expected', [
-    (False, None, False),
-    (True, None, True),
-    (False, {}, False),
-    (False, {'shacl': {'allow-warnings': True}}, True),
-    (True, {'shacl': {'allow-warnings': False}}, False),  # config wins over CLI
-    (True, {'shacl': None}, True),
+@pytest.mark.parametrize('config,expected', [
+    (None, True),
+    ({}, True),
+    ({'shacl': None}, True),
+    ({'shacl': {}}, True),
+    ({'shacl': {'allow-warnings': True}}, True),
+    ({'shacl': {'allow-warnings': False}}, False),
 ])
-def test_allow_warnings_resolution(cli, config, expected):
+def test_allow_warnings_resolution(config, expected):
     from ogc.bblocks.util import resolve_shacl_allow_warnings
-    assert resolve_shacl_allow_warnings(cli, config) is expected
+    assert resolve_shacl_allow_warnings(config) is expected
 
 
 def test_json_report_severity_field(tmp_path):
@@ -159,3 +159,23 @@ def test_json_report_severity_field(tmp_path):
     entries = report_to_dict(bblock, [item])['items'][0]['sections'][0]['entries']
     assert entries[0]['severity'] == 'warning' and entries[0]['isError'] is False
     assert 'severity' not in entries[1]
+
+
+def test_html_report_marks_warnings(tmp_path):
+    from ogc.bblocks.validate import report_to_dict, write_report
+    def item(name, entries):
+        i = ValidationReportItem(ValidationItemSource(type=ValidationItemSourceType.TEST_RESOURCE,
+                                                      filename=tmp_path / name))
+        for e in entries:
+            i.add_entry(e)
+        return i
+    shacl = ValidationReportSection.SHACL
+    bb = type('B', (), {'identifier': 'x', 'name': 'X'})()
+    warn = item('w.ttl', [ValidationReportEntry(section=shacl, message='advisory-msg', severity=Sev.WARNING)])
+    ok = item('ok.ttl', [ValidationReportEntry(section=shacl, message='fine')])
+    rep = report_to_dict(bb, [warn, ok])
+    assert rep['hasWarnings'] and rep['items'][0]['hasWarnings'] and not rep['items'][1]['hasWarnings']
+    out = tmp_path / 'r.html'
+    write_report([rep], report_fn=out)
+    html = out.read_text()
+    assert 'Passed with warnings' in html and 'advisory-msg' in html
