@@ -118,39 +118,53 @@ def _bblock_hook_payload(bblock: BuildingBlock, cwd: Path, urls_resolved: bool) 
 OAS_EXTENSION_PROCESSING_SINCE = datetime.date(2026, 9, 14)
 
 
+# Shallow repositories already warned about, so that each one is reported only once
+_shallow_repos_warned: set[str] = set()
+
+
 def _git_last_modified(path: Path) -> datetime.date | None:
     """Date of the last git commit that touched `path`, or None if it can't be
     determined (not a git checkout, path untracked, git not installed, shallow
-    clone with no matching history, etc.) - best-effort, same as do_postprocess's
-    own dateOfLastChange fallback below.
+    clone, etc.).
+
+    Git is run from `path`'s own directory, so that files inside a submodule are
+    looked up in the submodule's history. Shallow clones are rejected: their
+    oldest commit appears to have created every file, which would give unchanged
+    files that commit's date.
     """
+    cwd, pathspec = (path, '.') if path.is_dir() else (path.parent, path.name)
+
+    def git(*args: str) -> str:
+        return subprocess.run(['git', *args], cwd=cwd, capture_output=True).stdout.decode().strip()
+
     try:
-        return datetime.datetime.fromisoformat(subprocess.run([
-            'git',
-            'log',
-            '-1',
-            '--pretty=format:%cI',
-            str(path),
-        ], capture_output=True).stdout.decode()).astimezone(datetime.timezone.utc).date()
+        shallow, _, repo_root = git('rev-parse', '--is-shallow-repository', '--show-toplevel').partition('\n')
+        if shallow == 'true':
+            if repo_root not in _shallow_repos_warned:
+                _shallow_repos_warned.add(repo_root)
+                logger.warning(
+                    "%s is a shallow git clone, so last change dates cannot be obtained from git. "
+                    "Fetch the full history to get them (e.g. 'fetch-depth: 0' in actions/checkout).",
+                    repo_root)
+            return None
+        return datetime.datetime.fromisoformat(
+            git('log', '-1', '--pretty=format:%cI', '--', pathspec)
+        ).astimezone(datetime.timezone.utc).date()
     except (ValueError, OSError):
         return None
 
 
 def resolve_date_of_last_change(bblock: BuildingBlock) -> None:
-    """Sets bblock.metadata['dateOfLastChange'] from the bblock.json value (if any),
-    the last git commit touching its directory (whichever is later), or its
-    dateTimeAddition as a last resort. Safe to call more than once.
+    """Sets bblock.metadata['dateOfLastChange'] to the later of the bblock.json value
+    and the last git commit touching its directory (either one may be missing), or to
+    its dateTimeAddition if there is neither. Safe to call more than once.
     """
-    last_git_modified = _git_last_modified(bblock.files_path)
-
-    last_update = bblock.metadata.get('dateOfLastChange')
-    if last_update:
-        try:
-            last_update = datetime.date.fromisoformat(last_update)
-            if last_git_modified and last_git_modified > last_update:
-                last_update = last_git_modified
-        except ValueError:
-            last_update = last_git_modified
+    candidates = [_git_last_modified(bblock.files_path)]
+    try:
+        candidates.append(datetime.date.fromisoformat(bblock.metadata.get('dateOfLastChange') or ''))
+    except ValueError:
+        pass
+    last_update = max((d for d in candidates if d), default=None)
 
     if not last_update:
         date_time_addition = bblock.metadata.get('dateTimeAddition')

@@ -72,7 +72,9 @@ properties:
     description: Version for this Building Block.
     type: string
   dateOfLastChange:
-    description: Latest modification date for this Building Block.
+    description: >
+      Latest modification date for this Building Block. If the last git commit touching
+      the Building Block's directory is more recent, its date is used instead.
     type: string
     format: date
     pattern: '^\d{4}-\d{2}-\d{2}$'

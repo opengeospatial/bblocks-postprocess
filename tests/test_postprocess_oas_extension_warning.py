@@ -15,12 +15,7 @@ def _git(cwd, *args, env=None):
     subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, env=full_env)
 
 
-def test_git_last_modified_returns_commit_date(tmp_path, monkeypatch):
-    # _git_last_modified (like do_postprocess's own git-log call it mirrors) doesn't
-    # pass cwd= to subprocess.run - it relies on the process cwd already being inside
-    # the checkout, same as in production (entrypoint.py always runs from repo root).
-    monkeypatch.chdir(tmp_path)
-
+def test_git_last_modified_returns_commit_date(tmp_path):
     _git(tmp_path, 'init', '-q')
     _git(tmp_path, 'config', 'user.email', 'test@example.com')
     _git(tmp_path, 'config', 'user.name', 'Test')
@@ -37,13 +32,11 @@ def test_git_last_modified_returns_commit_date(tmp_path, monkeypatch):
     assert _git_last_modified(f) == commit_date.date()
 
 
-def test_git_last_modified_returns_none_for_untracked_path(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_git_last_modified_returns_none_for_untracked_path(tmp_path):
     _git(tmp_path, 'init', '-q')
     assert _git_last_modified(tmp_path / 'never-committed.yaml') is None
 
 
-def test_git_last_modified_returns_none_outside_git_repo(tmp_path, monkeypatch):
+def test_git_last_modified_returns_none_outside_git_repo(tmp_path):
     # tmp_path itself is not a git checkout
-    monkeypatch.chdir(tmp_path)
     assert _git_last_modified(tmp_path / 'openapi.yaml') is None
