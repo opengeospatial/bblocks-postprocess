@@ -100,6 +100,13 @@ properties:
               ontologies:
                 type: boolean
                 description: When true, ontology files from building blocks are uploaded to the triplestore.
+              data:
+                type: boolean
+                description: >
+                  When true, the RDF resources of each building block (entries in `resources` with role `data`
+                  and an RDF format such as text/turtle) are uploaded to the triplestore, merged into a single
+                  named graph per building block (`urn:ogc:bblocks/<id>/data`). Non-RDF data resources are
+                  skipped. Unlike ontologies, no profile entailment is applied.
       - const: null
       - const: false
 
@@ -146,6 +153,32 @@ properties:
         type: integer
         minimum: 100
         default: 400
+
+  deploy:
+    type: object
+    description: >
+      How the validate-and-process.yml workflow publishes the built site (viewer, register.json
+      and the rest of the build output). Only read by that workflow; the postprocessor itself
+      ignores it.
+    properties:
+      mode:
+        type: string
+        enum: [artifact, branch]
+        default: artifact
+        description: >
+          "artifact" (default): the build output is committed to the source branch and the
+          whole site is deployed as a CI artifact (GitHub Pages source set to "GitHub Actions").
+          "branch": the build output is not committed to the source branch; instead, the site
+          is committed to the branch named in "branch" (GitHub Pages source set to
+          "Deploy from a branch", with that branch and the "/ (root)" folder).
+      branch:
+        type: string
+        minLength: 1
+        default: gh-pages
+        description: >
+          Branch the site is committed to when "mode" is "branch". Created as an orphan branch
+          if it does not exist yet. Ignored in "artifact" mode.
+    additionalProperties: false
 
   plugins:
     type: object

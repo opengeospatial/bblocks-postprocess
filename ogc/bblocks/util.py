@@ -25,6 +25,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ogc.bblocks.models import BuildingBlockRegister
 
+# (connect, read) timeouts in seconds, so that a stalled server cannot hang the build
+HTTP_TIMEOUT = (10, 60)
+
 BBLOCKS_REF_ANNOTATION = 'x-bblocks-ref'
 BBLOCKS_URI_PREFIX = 'bblocks://'
 
@@ -73,7 +76,7 @@ def load_file(fn, remote_cache_dir: Path | None = None, binary: bool = False,
     if isinstance(fn, PathOrUrl):
         fn = fn.value
     if isinstance(fn, str) and is_url(fn):
-        r = requests.get(fn, headers=headers)
+        r = requests.get(fn, headers=headers, timeout=HTTP_TIMEOUT)
         r.raise_for_status()
 
         if remote_cache_dir:
@@ -319,7 +322,8 @@ def update_refs(schema: Any, updater: Callable[[str], str]):
 def get_github_repo(url: str) -> tuple[str, str] | None:
     if not url:
         return None
-    m = re.match(r'^(?:git@|https?://(?:www)?)github.com[:/](.+)/(.+).git$', url)
+    # the .git suffix is optional: `git clone https://github.com/org/repo` leaves it off the remote
+    m = re.match(r'^(?:git@|https?://(?:www\.)?)github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$', url)
     if m:
         groups = m.groups()
         return groups[0], groups[1]
