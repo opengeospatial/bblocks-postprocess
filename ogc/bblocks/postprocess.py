@@ -30,7 +30,7 @@ from ogc.bblocks.util import write_jsonld_context, CustomJSONEncoder, \
     PathOrUrl, get_git_repo_url, load_yaml, add_bblocks_uri, normalize_license
 from ogc.bblocks.schema import annotate_schema, resolve_all_schema_references, write_annotated_schema
 from ogc.bblocks.models import BuildingBlock, BuildingBlockRegister, ImportedBuildingBlocks
-from ogc.bblocks.validate import validate_test_resources, jsonld_context_error_item, write_report, load_validation_plugins
+from ogc.bblocks.validate import validate_test_resources, jsonld_context_error_item, add_transform_items, write_report, load_validation_plugins
 from ogc.bblocks.transform import _rel, apply_transforms, load_transform_plugins, transformers, cleanup_sandbox
 from ogc.bblocks.permissions import check_permissions, check_build_plugin_permissions
 from ogc.bblocks.build_hooks.plugin import build_hook_context, load_build_plugins, dispatch_before_run, dispatch_after_register, \
@@ -313,7 +313,8 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                                  id_prefix=id_prefix,
                                  bblocks_register=bbr)
 
-    validation_reports = []
+    # bblock id -> its validation report dict (only for bblocks whose tests ran)
+    validation_reports: dict[str, dict] = {}
 
     def do_postprocess(bblock: BuildingBlock, light: bool = False) -> bool:
 
@@ -411,7 +412,7 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                     base_url=base_url,
                     plugin_validators=plugin_validators,
                     shacl_allow_warnings=shacl_allow_warnings)
-                validation_reports.append(json_report)
+                validation_reports[bblock.identifier] = json_report
 
                 bblock.metadata['validationPassed'] = validation_passed
                 # if not validation_passed:
@@ -721,7 +722,8 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                                            _bblock_hook_payload(building_block, cwd, urls_resolved=True),
                                            transforms_register_path, {**hook_context, 'light': False}, fail_on_error)
                 with log_indent():
-                    apply_transforms(building_block, outputs_path=test_outputs_path, base_url=base_url,
+                    transform_report_items = apply_transforms(
+                                     building_block, outputs_path=test_outputs_path, base_url=base_url,
                                      sandbox_dir=sandbox_dir, bblocks_register=bbr,
                                      github_base_url=github_base_url,
                                      git_repository=additional_metadata.get('gitRepository'),
@@ -731,6 +733,12 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                                      allowed_transform_types=allowed_transform_types,
                                      plugin_validators=plugin_validators,
                                      shacl_allow_warnings=shacl_allow_warnings)
+                    # Transform results count towards the bblock's own validation report, if it has one
+                    # (i.e. the tests step ran for it); never subject to fail_on_error.
+                    if transform_report_items and (bblock_report := validation_reports.get(
+                            building_block.identifier)):
+                        if add_transform_items(bblock_report, transform_report_items, base_url):
+                            building_block.metadata['validationPassed'] = False
                 if build_plugins:
                     dispatch_after_bblock(build_plugins, sandbox_dir, Stage.TRANSFORMS,
                                           _bblock_hook_payload(building_block, cwd, urls_resolved=True),
@@ -783,7 +791,7 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
                                           f"/report.html")
             full_validation_report_url_json = (f"{base_url}{os.path.relpath(Path(test_outputs_path).resolve(), cwd)}"
                                                f"/report.json")
-        write_report(json_reports=validation_reports,
+        write_report(json_reports=list(validation_reports.values()),
                      report_fn=test_outputs_path / 'report.html',
                      json_report_fn=test_outputs_path / 'report.json',
                      base_url=base_url)

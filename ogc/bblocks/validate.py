@@ -131,6 +131,89 @@ def load_validation_plugins(sandbox_dir: Path,
     return result, output_plugins
 
 
+def _item_to_dict(item: ValidationReportItem, base_url: str | None, cwd: Path) -> tuple[dict, dict]:
+    """Serialize a report item. Returns (item dict, global errors by section name)."""
+    global_errors = {}
+    source = {
+        'type': item.source.type.name,
+        'requireFail': item.source.require_fail,
+    }
+    if item.source.filename:
+        source['filename'] = str(os.path.relpath(item.source.filename, cwd))
+        if base_url:
+            source['url'] = urljoin(base_url, source['filename'])
+    if item.source.example_index is not None:
+        source['exampleIndex'] = item.source.example_index
+        if item.source.snippet_index is not None:
+            source['snippetIndex'] = item.source.snippet_index
+    if item.source.language:
+        source['language'] = item.source.language
+    if item.source.source_url:
+        source['sourceUrl'] = item.source.source_url
+    if item.source.transform_id:
+        source['transformId'] = item.source.transform_id
+    if item.source.profile_id:
+        source['profileId'] = item.source.profile_id
+
+    sections = []
+    for section_enum, entries in item.sections.items():
+        if not entries:
+            continue
+        section = {
+            'name': section_enum.name,
+            'title': section_enum.value,
+            'entries': [],
+        }
+        sections.append(section)
+        for entry in entries:
+            entry_dict = {}
+            if entry.payload:
+                for k, v in entry.payload.items():
+                    if isinstance(v, Path):
+                        v = str(os.path.relpath(v.resolve(), cwd))
+                        if base_url:
+                            v = urljoin(base_url, v)
+                    elif k == 'files' and isinstance(v, list):
+                        fv = []
+                        for f in v:
+                            if isinstance(f, Path):
+                                f = str(os.path.relpath(f.resolve(), cwd))
+                            if base_url:
+                                f = urljoin(base_url, f)
+                            fv.append(f)
+                        v = fv
+                    entry_dict[k] = v
+            entry_dict['isError'] = entry.is_error
+            if entry.severity is not None:
+                entry_dict['severity'] = entry.severity.value  # 'info' | 'warning' | 'error'
+            entry_dict['message'] = entry.message
+            if not entry.is_global:
+                section['entries'].append(entry_dict)
+            elif entry.is_error:
+                global_errors.setdefault(section_enum.name, entry_dict)
+
+    return {
+        'source': source,
+        'result': not item.failed,
+        # Passed, but with advisory (warning) results
+        'hasWarnings': not item.failed and item.has_warnings,
+        'sections': sections,
+    }, global_errors
+
+
+def _update_aggregates(report: dict) -> None:
+    """(Re)compute result/hasWarnings/counts from the report's items and transform items."""
+    all_items = [*report['items'], *report.get('transforms', ())]
+    failed_count = sum(1 for i in all_items if not i['result'])
+    report['result'] = failed_count == 0
+    report['hasWarnings'] = any(i['hasWarnings'] for i in all_items)
+    report['counts'] = {
+        'total': len(all_items),
+        'passed': len(all_items) - failed_count,
+        'failed': failed_count,
+    }
+
+
 def report_to_dict(bblock: BuildingBlock,
                    items: Sequence[ValidationReportItem] | None,
                    base_url: str | None = None) -> dict:
@@ -146,86 +229,40 @@ def report_to_dict(bblock: BuildingBlock,
     global_errors = {}
     cwd = Path().resolve()
 
-    failed_count = 0
-    if items:
-        for item in items:
-            source = {
-                'type': item.source.type.name,
-                'requireFail': item.source.require_fail,
-            }
-            if item.failed:
-                result['result'] = False
-                failed_count += 1
-            if item.source.filename:
-                source['filename'] = str(os.path.relpath(item.source.filename, cwd))
-                if base_url:
-                    source['url'] = urljoin(base_url, source['filename'])
-            if item.source.example_index:
-                source['exampleIndex'] = item.source.example_index
-                if item.source.snippet_index:
-                    source['snippetIndex'] = item.source.snippet_index
-            if item.source.language:
-                source['language'] = item.source.language
-            if item.source.source_url:
-                source['sourceUrl'] = item.source.source_url
-            if item.source.transform_id:
-                source['transformId'] = item.source.transform_id
-
-            sections = []
-            for section_enum, entries in item.sections.items():
-                if not entries:
-                    continue
-                section = {
-                    'name': section_enum.name,
-                    'title': section_enum.value,
-                    'entries': [],
-                }
-                sections.append(section)
-                for entry in entries:
-                    entry_dict = {}
-                    if entry.payload:
-                        for k, v in entry.payload.items():
-                            if isinstance(v, Path):
-                                v = str(os.path.relpath(v.resolve(), cwd))
-                                if base_url:
-                                    v = urljoin(base_url, v)
-                            elif k == 'files' and isinstance(v, list):
-                                fv = []
-                                for f in v:
-                                    if isinstance(f, Path):
-                                        f = str(os.path.relpath(f.resolve(), cwd))
-                                    if base_url:
-                                        f = urljoin(base_url, f)
-                                    fv.append(f)
-                                v = fv
-                            entry_dict[k] = v
-                    entry_dict['isError'] = entry.is_error
-                    if entry.severity is not None:
-                        entry_dict['severity'] = entry.severity.value  # 'info' | 'warning' | 'error'
-                    entry_dict['message'] = entry.message
-                    if not entry.is_global:
-                        section['entries'].append(entry_dict)
-                    elif entry.is_error:
-                        global_errors.setdefault(section_enum.name, entry_dict)
-
-            res_item = {
-                'source': source,
-                'result': not item.failed,
-                # Passed, but with advisory (warning) results
-                'hasWarnings': not item.failed and item.has_warnings,
-                'sections': sections,
-            }
-            result['items'].append(res_item)
+    for item in items or ():
+        res_item, item_global_errors = _item_to_dict(item, base_url, cwd)
+        result['items'].append(res_item)
+        for section_name, err in item_global_errors.items():
+            global_errors.setdefault(section_name, err)
 
     result['globalErrors'] = global_errors
-    result['hasWarnings'] = any(i['hasWarnings'] for i in result['items'])
-    result['counts'] = {
-        'total': len(result['items']),
-        'passed': len(result['items']) - failed_count,
-        'failed': failed_count,
-    }
+    _update_aggregates(result)
 
     return result
+
+
+def add_transform_items(report: dict,
+                        items: Sequence[ValidationReportItem],
+                        base_url: str | None = None) -> bool:
+    """Merge transform-related items into a bblock's report dict (from report_to_dict), under a
+    separate 'transforms' key, recomputing its result, hasWarnings, counts and globalErrors so
+    the new items count like any other.
+
+    Returns True if the merged report has any failed item. Does nothing (and adds no
+    'transforms' key) if there are no items.
+    """
+    if not items:
+        return not report['result']
+
+    cwd = Path().resolve()
+    transforms = report.setdefault('transforms', [])
+    for item in items:
+        res_item, item_global_errors = _item_to_dict(item, base_url, cwd)
+        transforms.append(res_item)
+        for section_name, err in item_global_errors.items():
+            report['globalErrors'].setdefault(section_name, err)
+    _update_aggregates(report)
+    return not report['result']
 
 
 def write_report(json_reports: list[dict],
@@ -407,8 +444,13 @@ def validate_transform_output(
         plugin_validators: list[PluginValidator] = (),
         additional_shacl_closures: list[str] | None = None,
         shacl_allow_warnings: bool = True,
+        example_index: int | None = None,
+        snippet_index: int | None = None,
 ) -> ValidationReportItem:
     """Validate a transform output file against a profile building block.
+
+    example_index and snippet_index (1-based, like the other report items) identify the source
+    snippet the transform was applied to.
 
     additional_shacl_closures are the source snippet's own shacl-closure entries (URLs or
     absolute paths: relative paths would otherwise be resolved against the profile
@@ -436,6 +478,9 @@ def validate_transform_output(
         type=ValidationItemSourceType.TRANSFORM_OUTPUT,
         filename=output_file,
         transform_id=transform_id,
+        profile_id=profile_bblock.identifier,
+        example_index=example_index,
+        snippet_index=snippet_index,
         language=mime_type,
     )
     report = ValidationReportItem(source)
