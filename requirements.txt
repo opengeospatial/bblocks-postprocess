@@ -9,8 +9,9 @@ pyparsing~=3.1
 # Shape.focus_nodes, ShapesGraph.shapes) and on the pre-0.22 closure semantics worked around
 # in shacl_validate(), so re-verify both before bumping
 pyshacl==0.40.1
-# Includes rdflib fixes
-rdflib @ git+https://github.com/avillar/rdflib.git@7.x#egg=rdflib
+# Includes rdflib fixes. Pinned to a commit of the fork's 7.x branch (not the branch itself) so that the
+# Docker image, which caches this install, only picks up fork changes when this line is updated
+rdflib @ git+https://github.com/avillar/rdflib.git@2a006d2c329ccf003c8706fe96db1230e8c7dafb#egg=rdflib
 jsonref~=1.1.0
 networkx~=3.1
 jq~=1.6
