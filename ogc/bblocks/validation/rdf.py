@@ -30,28 +30,57 @@ NATIVE_RDF_LANGS = {
 }
 
 
-def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
+def merge_closures(g: Graph, closure_graphs: Graph | Sequence[Graph] | None) -> Graph | None:
+    """
+    Returns a new graph with the data in ``g`` plus the triples of every closure graph, or None if
+    there are no (non-empty) closure graphs, in which case ``g`` can be validated as is.
+
+    This is done here and not by passing the closures to pyshacl as its ``ont_graph``: since
+    pyshacl 0.22 that only contributes RDFS/OWL axioms (classes, properties and relationships) to
+    the data graph, so closure instance data (e.g. skos:Concept members checked through sh:class)
+    would be lost.
+    """
+    closures = [closure_graphs] if isinstance(closure_graphs, Graph) else list(closure_graphs or ())
+    closures = [c for c in closures if len(c)]
+    if not closures:
+        return None
+    mixed = Graph()
+    copy_triples(g, mixed)
+    for closure in closures:
+        copy_triples(closure, mixed)
+    return mixed
+
+
+def shacl_validate(g: Graph, s: Graph, closure_graphs: Graph | Sequence[Graph] | None = None,
+                   merged: Graph | None = None) \
         -> tuple[bool, Graph, str, dict[pyshacl.Shape, Sequence[Node]]]:
+    """
+    Validates ``g`` against the shapes in ``s``, together with the triples in ``closure_graphs``.
+
+    ``merged`` can be the result of ``merge_closures(g, closure_graphs)``, so that callers
+    validating the same data against several shapes graphs build it only once. It is shared
+    between calls and left unmodified.
+    """
     # pyshacl.Validator requires its data graph wrapped in a DataGraph
     data_graph = DataGraph.from_rdflib(g)
 
     validator_data_graph = data_graph
-    validator_ont_graph = ont_graph
     validator_options = {'advanced': True}
-    if ont_graph is not None and len(ont_graph):
-        # Since pyshacl 0.22, ont_graph only contributes RDFS/OWL axioms (classes, properties and
-        # relationships) to the data graph, so closure instance data (e.g. skos:Concept members
-        # checked through sh:class) would be lost. Mix the whole closure into a private copy of
-        # the data instead, as earlier pyshacl versions did. The copy is ours to modify, so
-        # SHACL-AF rules can run in place without pyshacl cloning it again.
-        mixed = Graph()
-        copy_triples(g, mixed)
-        copy_triples(ont_graph, mixed)
-        validator_data_graph = DataGraph.from_rdflib(mixed)
-        validator_ont_graph = None
+    if merged is None:
+        merged = merge_closures(g, closure_graphs)
+        private_merge = True
+    else:
+        private_merge = False
+    if merged is not None:
+        if not private_merge and any(s.triples((None, SH_RULE, None))):
+            # SHACL-AF rules add the triples they infer to the data graph, which would leak into
+            # the validation against the next shapes graph
+            merged = copy_triples(merged, Graph())
+        # The mixed graph is ours to modify, so pyshacl does not need to clone it again
+        validator_data_graph = DataGraph.from_rdflib(merged)
         validator_options['inplace'] = True
 
-    validator = pyshacl.Validator(validator_data_graph, shacl_graph=s, ont_graph=validator_ont_graph,
+    validator = pyshacl.Validator(validator_data_graph, shacl_graph=s, ont_graph=None,
                                   options=validator_options)
     # Focus nodes are reported against the example's own data, not the mixed-in closure
     focus_nodes: dict[pyshacl.Shape, Sequence[Node]] = {shape: shape.focus_nodes(data_graph)
@@ -62,6 +91,7 @@ def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
 
 
 SH = Namespace('http://www.w3.org/ns/shacl#')
+SH_RULE = SH.rule
 
 _SHACL_SEVERITY = {
     SH.Violation: ValidationItemSeverity.ERROR,
@@ -683,19 +713,24 @@ class RdfValidator(Validator):
                                              for c in additional_shacl_closures]
 
             shacl_errors_found = False
+
+            # The block's closure graph is read-only here, so it is used as is; only the snippet's
+            # own closures (if any) need a graph of their own
+            closure_graphs = [self.closure_graph] if self.closure_graph else []
+            if additional_shacl_closures:
+                snippet_closure_graph = Graph()
+                for additional_shacl_closure in additional_shacl_closures:
+                    if additional_shacl_closure not in self.closure_graph_sources:
+                        load_graph(snippet_closure_graph, additional_shacl_closure)
+                closure_graphs.append(snippet_closure_graph)
+            # Same data and closures for every shapes graph: merge them only once
+            merged = merge_closures(graph, closure_graphs)
+
             for shacl_file, shacl_graph in self.shacl_graphs.items():
 
                 try:
-                    ont_graph = Graph()
-                    if additional_shacl_closures:
-                        for additional_shacl_closure in additional_shacl_closures:
-                            if additional_shacl_closure not in self.closure_graph_sources:
-                                load_graph(ont_graph, additional_shacl_closure)
-                    if self.closure_graph:
-                        copy_triples(self.closure_graph, ont_graph)
-
                     shacl_conforms, shacl_result, shacl_report, focus_nodes = shacl_validate(
-                        graph, shacl_graph, ont_graph=ont_graph)
+                        graph, shacl_graph, closure_graphs, merged=merged)
 
                     results = shacl_results(shacl_result)
                     if not results and not shacl_conforms:
