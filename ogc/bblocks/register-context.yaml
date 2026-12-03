@@ -48,6 +48,11 @@ context:
     role: http://www.w3.org/ns/dx/prof/role/
     shacl: https://www.w3.org/TR/shacl/
     owl: http://www.w3.org/2002/07/owl#
+    # Namespaces used by the register's links (json-link context) and isDescribedBy: declared here
+    # so that the Turtle output gets stable prefixes instead of auto-generated ns1, ns2...
+    iana: http://www.iana.org/assignments/
+    linkrel: http://www.iana.org/assignments/relation/
+    oa: http://www.w3.org/ns/oa#
 
     baseURL: '@id'
     name: rdfs:label

@@ -18,6 +18,8 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import pathvalidate
 import requests
+from rdflib import Graph, URIRef, BNode
+from rdflib.compare import to_canonical_graph
 from ogc.na.annotate_schema import ContextBuilder, ResolvedProperty
 from ogc.na.util import load_yaml as na_load_yaml, is_url
 
@@ -30,6 +32,45 @@ HTTP_TIMEOUT = (10, 60)
 
 BBLOCKS_REF_ANNOTATION = 'x-bblocks-ref'
 BBLOCKS_URI_PREFIX = 'bblocks://'
+
+
+_AUTO_PREFIX = re.compile(r'ns\d+')
+
+
+# rdflib's canonicalization is superlinear in the number of blank nodes (about 1s for 600 of
+# them, 7s for 1000 in a graph full of similar nodes), and can be much worse for symmetric
+# graphs: above this many, graphs are used as they are, trading output reproducibility for speed
+MAX_CANONICALIZE_BNODES = 500
+
+
+def canonicalize_graph(graph: Graph) -> Graph:
+    """Return a copy of ``graph`` whose blank node labels are derived from the graph's contents
+    instead of being minted randomly on each run, so that serializing it (and anything that
+    prints blank node labels) is reproducible. Namespace bindings are preserved.
+
+    Graphs with more than ``MAX_CANONICALIZE_BNODES`` blank nodes are returned unchanged
+    (and not copied), since canonicalizing them would be too slow."""
+    bnode_count = len({term for triple in graph for term in triple if isinstance(term, BNode)})
+    if bnode_count > MAX_CANONICALIZE_BNODES:
+        logger.info("Not canonicalizing graph with %d blank nodes (over the %d limit): "
+                    "its serialization may vary between runs", bnode_count, MAX_CANONICALIZE_BNODES)
+        return graph
+    canonical = Graph()
+    for prefix, ns in graph.namespaces():
+        if _AUTO_PREFIX.fullmatch(prefix):
+            # Auto-generated (ns1, ns2...) in whatever order they were met: let the serializer
+            # number them again, in its own deterministic traversal order
+            continue
+        canonical.bind(prefix, ns, override=True, replace=True)
+    canonical += to_canonical_graph(graph)
+    # rdflib invents prefixes (ns1, ns2...) for unbound predicate namespaces in whatever order it
+    # meets them, which varies between processes: assign them here, in a fixed order
+    for predicate in sorted(set(str(p) for p in canonical.predicates() if isinstance(p, URIRef))):
+        try:
+            canonical.namespace_manager.compute_qname(predicate, generate=True)
+        except Exception:
+            pass  # not splittable into a namespace and a local name: serialized as a full IRI
+    return canonical
 
 
 def strip_bblocks_uri(v: str) -> str:

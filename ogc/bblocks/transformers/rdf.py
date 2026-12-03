@@ -6,6 +6,7 @@ from typing import AnyStr
 
 from ogc.bblocks.models import TransformMetadata, Transformer
 from rdflib import Graph
+from ogc.bblocks.util import canonicalize_graph
 import pyshacl
 
 transform_types = ['shacl-af-rule', 'sparql-update', 'sparql-construct']
@@ -61,4 +62,4 @@ class RdfTransformer(Transformer):
                 raise ValueError(f'Unsupported transform type: {metadata.type}')
         finally:
             rdflib_logger.setLevel(rdflib_level)
-        return data_graph.serialize(format=metadata.target_mime_type)
+        return canonicalize_graph(data_graph).serialize(format=metadata.target_mime_type)

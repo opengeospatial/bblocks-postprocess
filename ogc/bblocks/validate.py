@@ -138,7 +138,6 @@ def report_to_dict(bblock: BuildingBlock,
         'title': f"Validation report for {bblock.identifier} - {bblock.name}",
         'bblockName': bblock.name,
         'bblockId': bblock.identifier,
-        'generated': datetime.now(timezone.utc).astimezone().isoformat(),
         'result': True,
         'items': [],
     }
@@ -241,6 +240,9 @@ def write_report(json_reports: list[dict],
 
     if json_report_fn:
         output_report = {
+            # Run-level timestamp only: the per-bblock reports deliberately carry none, so
+            # that they stay byte-identical between runs when nothing else changed
+            'generated': datetime.now(timezone.utc).astimezone().isoformat(),
             'summary': {**counts, 'result': counts['failed'] == 0},
             'bblocks': {report['bblockId']: report for report in json_reports}
         }

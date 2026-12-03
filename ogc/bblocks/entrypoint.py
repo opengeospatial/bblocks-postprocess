@@ -450,7 +450,8 @@ if __name__ == '__main__':
                                  jsonld_fn=register_jsonld_fn,
                                  ttl_fn=register_ttl_fn,
                                  provenance_base_uri=args.base_url,
-                                 transform_args=uplift_args)
+                                 transform_args=uplift_args,
+                                 canonicalize=True)
 
         if build_plugins:
             dispatch_after_uplift(build_plugins, sandbox_dir, _hook_register(), hook_context)

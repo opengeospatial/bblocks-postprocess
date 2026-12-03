@@ -4,7 +4,7 @@ from typing import AnyStr
 
 from rdflib import Graph
 
-from ogc.bblocks.util import load_yaml
+from ogc.bblocks.util import load_yaml, canonicalize_graph
 from ogc.bblocks.models import TransformMetadata, Transformer
 from ogc.na import ingest_json
 
@@ -28,4 +28,4 @@ class SemanticUpliftTransformer(Transformer):
         uplift_def = load_yaml(content=metadata.transform_content)
         uplifted = json.dumps(ingest_json.uplift_json(json.loads(metadata.input_data), uplift_def))
         data_graph = Graph().parse(data=uplifted, format='json-ld')
-        return data_graph.serialize(format=metadata.target_mime_type)
+        return canonicalize_graph(data_graph).serialize(format=metadata.target_mime_type)

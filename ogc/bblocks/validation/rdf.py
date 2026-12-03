@@ -21,7 +21,7 @@ from ogc.bblocks.validation import Validator, ValidationItemSourceType, Validati
     ValidationReportItem, ValidationItemSeverity, uplift
 from ogc.bblocks.validation.graph_cache import load_graph, prefetch
 from ogc.bblocks.validation.uplift import Uplifter
-from ogc.bblocks.util import load_yaml, PathOrUrl
+from ogc.bblocks.util import load_yaml, PathOrUrl, canonicalize_graph
 
 NATIVE_RDF_LANGS = {
     'application/ld+json': 'jsonld',
@@ -363,13 +363,14 @@ class RdfValidator(Validator):
         prefetch((f for files in inherited_shacl_shapes.values() for f in files), fmt='turtle')
         for shacl_bblock in list(inherited_shacl_shapes.keys()):
             bblock_shacl_files = set()
-            for shacl_file in inherited_shacl_shapes[shacl_bblock]:
+            # Sets have no stable iteration order, which would reshuffle the report sections
+            for shacl_file in sorted(inherited_shacl_shapes[shacl_bblock], key=str):
                 if isinstance(shacl_file, Path) or (isinstance(shacl_file, str) and not is_url(shacl_file)):
                     # assume file
                     shacl_file = str(os.path.relpath(bblock.files_path / shacl_file))
                 bblock_shacl_files.add(shacl_file)
                 try:
-                    self.shacl_graphs[shacl_file] = load_graph(Graph(), shacl_file, fmt='turtle')
+                    self.shacl_graphs[shacl_file] = canonicalize_graph(load_graph(Graph(), shacl_file, fmt='turtle'))
                 except HTTPError as e:
                     self.shacl_errors.append(f"Error retrieving {e.url}: {e}")
                 except Exception as e:
@@ -601,7 +602,8 @@ class RdfValidator(Validator):
                 ))
                 return
 
-        return graph
+        # Deterministic blank node labels, so that serialized output and reports are reproducible
+        return canonicalize_graph(graph)
 
     def validate(self, filename: Path, output_filename: Path, report: ValidationReportItem,
                  contents: str | None = None,
@@ -744,7 +746,7 @@ class RdfValidator(Validator):
                             payload={
                                 'op': 'shacl-report',
                                 'shaclFile': str(shacl_file),
-                                'graph': shacl_result.serialize(),
+                                'graph': canonicalize_graph(shacl_result).serialize(),
                             }
                         ))
                     else:
@@ -762,7 +764,7 @@ class RdfValidator(Validator):
                             payload={
                                 'op': 'shacl-report',
                                 'shaclFile': str(shacl_file),
-                                'graph': shacl_result.serialize(),
+                                'graph': canonicalize_graph(shacl_result).serialize(),
                             }
                         ))
                         for result in results:
@@ -783,34 +785,35 @@ class RdfValidator(Validator):
                             logging.warning("SHACL advisory results for %s (not failing: shacl.allow-warnings)",
                                             shacl_file)
                     if focus_nodes:
-                        focus_nodes_report = ''
-                        focus_nodes_payload = {}
+                        # (shape label, report line, payload) per shape, sorted afterwards: the
+                        # order of the shapes and of their focus nodes comes from set/dict
+                        # iteration, which is not stable between runs
+                        shape_entries = []
                         for shape, shape_focus_nodes in focus_nodes.items():
-                            g = Graph()
-                            for t in shacl_graph.triples((shape.node, None, None)):
-                                g.add(t)
                             focus_nodes_str = '/'.join(format_node(shacl_graph, n)
                                                        for n in
                                                        (find_closest_uri(shacl_graph, shape.node) or (shape.node,)))
-                            focus_nodes_payload[focus_nodes_str] = {
-                                'nodes': [],
-                            }
-                            focus_nodes_report += f" - Shape {focus_nodes_str}"
+                            shape_payload = {'nodes': []}
+                            line = f" - Shape {focus_nodes_str}"
                             shape_path = shape.path()
                             if shape_path:
                                 shape_path = format_node(shacl_graph, shape_path)
-                                focus_nodes_report += f" (path {shape_path})"
-                                focus_nodes_payload[focus_nodes_str]['path'] = shape_path
-                            focus_nodes_report += ": "
+                                line += f" (path {shape_path})"
+                                shape_payload['path'] = shape_path
+                            line += ": "
                             if not shape_focus_nodes:
-                                focus_nodes_report += '*none*'
+                                line += '*none*'
                             else:
-                                fmt_shape_focus_nodes = ['/'.join(format_node(graph, n)
-                                                                  for n in (find_closest_uri(graph, fn) or (fn,)))
-                                                         for fn in shape_focus_nodes]
-                                focus_nodes_report += ','.join(fmt_shape_focus_nodes)
-                                focus_nodes_payload[focus_nodes_str]['nodes'] = fmt_shape_focus_nodes
-                            focus_nodes_report += "\n"
+                                fmt_shape_focus_nodes = sorted(
+                                    '/'.join(format_node(graph, n)
+                                             for n in (find_closest_uri(graph, fn) or (fn,)))
+                                    for fn in shape_focus_nodes)
+                                line += ','.join(fmt_shape_focus_nodes)
+                                shape_payload['nodes'] = fmt_shape_focus_nodes
+                            shape_entries.append((line, focus_nodes_str, shape_payload))
+                        shape_entries.sort(key=lambda e: e[0])
+                        focus_nodes_report = ''.join(f"{line}\n" for line, _, _ in shape_entries)
+                        focus_nodes_payload = {label: payload for _, label, payload in shape_entries}
 
                         report.add_entry(ValidationReportEntry(
                             section=ValidationReportSection.SHACL,

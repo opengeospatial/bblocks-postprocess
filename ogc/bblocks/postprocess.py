@@ -437,7 +437,7 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
             if bblock.shaclShapes:
                 if isinstance(bblock.shaclShapes, list):
                     bblock.metadata['shaclShapes'] = {bblock.identifier: bblock.shaclShapes}
-                bblock.metadata['shaclShapes'] = {k: [urljoin(base_url, str(s)) for s in v]
+                bblock.metadata['shaclShapes'] = {k: sorted(urljoin(base_url, str(s)) for s in v)
                                                  for k, v in bblock.shaclShapes.items()}
             if bblock.transforms:
                 bblock.metadata['transforms'] = []
