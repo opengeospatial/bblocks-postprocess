@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from ogc.bblocks.plugin_sources import normalize_pip
 from ogc.bblocks.transform import _PERMISSION_CHECKED_TYPES as _RISKY_TRANSFORM_TYPES, read_plugin_entries
 
 logger = logging.getLogger(__name__)
@@ -89,10 +90,7 @@ def _scan_risky_transforms(items_dir: Path) -> dict[str, list[tuple[str, str]]]:
 
 def _plugin_version_key(plugin: dict) -> str:
     """Stable cache key representing the plugin's pip dependencies."""
-    pip = plugin.get('pip', [])
-    if isinstance(pip, str):
-        pip = [pip]
-    return ','.join(sorted(pip))
+    return ','.join(sorted(normalize_pip(plugin)))
 
 
 def _check_plugin_permissions(
@@ -120,9 +118,7 @@ def _check_plugin_permissions(
         if isinstance(entries, str):
             entries = [entries]
         version_key = _plugin_version_key(plugin)
-        pip_deps = plugin.get('pip', [])
-        if isinstance(pip_deps, str):
-            pip_deps = [pip_deps]
+        pip_deps = normalize_pip(plugin)
 
         for entry in entries:
             if cached.get(entry) == version_key:

@@ -47,7 +47,8 @@ def load_validation_plugins(sandbox_dir: Path,
     Returns a tuple of (plugin_validators, register_entries) where register_entries is the enriched
     plugin list suitable for inclusion in register.json under 'validatorPlugins'.
     """
-    from ogc.bblocks.transform import read_plugin_entries, _pip_to_url
+    from ogc.bblocks.plugin_sources import normalize_pip, plugin_source_fields
+    from ogc.bblocks.transform import read_plugin_entries
 
     plugin_entries = read_plugin_entries('validators')
     if not plugin_entries:
@@ -57,9 +58,7 @@ def load_validation_plugins(sandbox_dir: Path,
     output_plugins: list[dict] = []
 
     for plugin in plugin_entries:
-        pip_deps = plugin.get('pip', [])
-        if isinstance(pip_deps, str):
-            pip_deps = [pip_deps]
+        pip_deps = normalize_pip(plugin)
 
         modules = plugin.get('modules', [])
         if isinstance(modules, str):
@@ -117,15 +116,7 @@ def load_validation_plugins(sandbox_dir: Path,
 
         if output_modules:
             output_entry: dict = {'modules': output_modules}
-            original_pip = plugin.get('pip')
-            if original_pip:
-                output_entry['pip'] = original_pip
-                if explicit_url := plugin.get('url'):
-                    output_entry['urls'] = [explicit_url]
-                else:
-                    urls = [u for s in pip_deps for u in [_pip_to_url(s)] if u]
-                    if urls:
-                        output_entry['urls'] = urls
+            output_entry.update(plugin_source_fields(plugin))
             output_plugins.append(output_entry)
 
     return result, output_plugins

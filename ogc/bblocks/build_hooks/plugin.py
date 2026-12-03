@@ -13,7 +13,8 @@ from threading import Lock
 
 from ogc.bblocks.log import run_logged, log_indent
 from ogc.bblocks.sandbox import ensure_venv, pip_slug
-from ogc.bblocks.transform import read_plugin_entries, _pip_to_url
+from ogc.bblocks.plugin_sources import normalize_pip, plugin_source_fields
+from ogc.bblocks.transform import read_plugin_entries
 from ogc.bblocks.util import CustomJSONEncoder
 
 logger = logging.getLogger(__name__)
@@ -352,9 +353,7 @@ def load_build_plugins(sandbox_dir: Path,
     parsed = _validate_entries(entries)
 
     for plugin, (plugin_id, config) in zip(entries, parsed):
-        pip_deps = plugin.get('pip', [])
-        if isinstance(pip_deps, str):
-            pip_deps = [pip_deps]
+        pip_deps = normalize_pip(plugin)
 
         classes = _entry_classes(plugin)
 
@@ -374,15 +373,7 @@ def load_build_plugins(sandbox_dir: Path,
 
         if output_classes:
             output_entry = {'classes': output_classes}
-            original_pip = plugin.get('pip')
-            if original_pip:
-                output_entry['pip'] = original_pip
-                if explicit_url := plugin.get('url'):
-                    output_entry['urls'] = [explicit_url]
-                else:
-                    urls = [u for s in pip_deps for u in [_pip_to_url(s)] if u]
-                    if urls:
-                        output_entry['urls'] = urls
+            output_entry.update(plugin_source_fields(plugin))
             register_entries.append(output_entry)
 
     result = (plugins, register_entries)
