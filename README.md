@@ -109,7 +109,6 @@ published outputs were built against the old upstream.
 | `.github/workflows/validate-and-process.yml` | Reusable workflow: checkout → postprocess → commit → deploy → (optional) triplestore push |
 | `.github/workflows/build-docker.yml` | Builds/pushes the `ghcr.io/opengeospatial/bblocks-postprocess` image |
 | `.github/workflows/test-postprocess.yml` | Regression tests against live bblocks repos |
-| `docs/` | Design notes (transformer plugins, validation plugins) |
 | `scripts/` | Maintenance scripts (template hash manifest, release tagging) |
 
 See `CLAUDE.md` for a deeper architectural walkthrough of the postprocessing pipeline.

@@ -9,7 +9,7 @@ this bblock's own full semantic uplift, not just the fragment other bblocks may 
 from it. Filtering to "inheritable" steps only happens in
 get_inherited_post_uplift_steps, when a *dependent* bblock collects what it inherits.
 
-See docs/inheritable-post-uplift-steps.md and models.py's
+See models.py's
 BuildingBlock.published_semantic_uplift / BuildingBlockRegister.get_inherited_post_uplift_steps.
 
 Per project convention, this builds a tiny real BuildingBlockRegister/BuildingBlock tree

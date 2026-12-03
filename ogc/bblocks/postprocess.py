@@ -39,8 +39,7 @@ from ogc.bblocks.build_hooks.plugin import build_hook_context, load_build_plugin
 # Best-effort breadcrumb of which pipeline stage postprocess() is currently in,
 # read by entrypoint.py's on_error dispatch to populate error.phase when
 # postprocess() itself raises. Module-level (not thread-local): postprocess()
-# is not re-entrant/concurrent within a process. See docs/build-lifecycle-hooks.md's
-# on_error "phase" field.
+# is not re-entrant/concurrent within a process.
 _hook_phase = 'before_run'
 
 
@@ -96,8 +95,8 @@ def local_metadata_snapshot(bblock: BuildingBlock, cwd: Path) -> dict:
 def _bblock_hook_payload(bblock: BuildingBlock, cwd: Path, urls_resolved: bool) -> dict:
     """Build the `bblock` argument for a before_bblock/after_bblock dispatch.
 
-    Always a fresh local_metadata_snapshot() call - see docs/build-lifecycle-hooks.md's
-    "Payload per event": the one rule that holds at all five stages is "current
+    Always a fresh local_metadata_snapshot() call: the one rule that holds at all
+    five stages is "current
     metadata, with any still-local paths re-anchored relative to cwd", which is
     exactly what local_metadata_snapshot() already gives do_postprocess(). urls_resolved
     flips False -> True at FINALIZE, once with_base_url rewriting has happened.
@@ -296,9 +295,7 @@ def postprocess(registered_items_path: str | Path = 'registereditems',
     # Register skeleton (no per-bblock processing done yet) - reused as the
     # before_bblock/after_bblock register payload for every stage (ANNOTATE through
     # DOC), not just before_run: none of those stages assemble output_register_json,
-    # so there is no more "real" a register snapshot to offer them. See
-    # docs/build-lifecycle-hooks.md's "Payload per event" ("necessarily a *partial*
-    # view") and "before_run fires after the register is loaded, not before everything".
+    # so there is no more "real" a register snapshot to offer them.
     hook_register_skeleton = {'bblocks': sorted(bbr.bblocks.keys())}
 
     if build_plugins:

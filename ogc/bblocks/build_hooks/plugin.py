@@ -21,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 class Stage(Enum):
     """The five per-bblock loops before_bblock/after_bblock fire around, in the
-    order the pipeline actually runs them - see docs/build-lifecycle-hooks.md's
-    "Precedent: what 'before/after every bblock' should mean". Stage-major, not
+    order the pipeline actually runs them. Stage-major, not
     bblock-major: every bblock's ANNOTATE pair fires before any bblock's JSONLD
     pair, and so on.
     """
@@ -97,8 +96,7 @@ class _BuildHookProcess:
 
     Mirrors transformers/python.py's _PersistentProcess: one process per
     (class_path, id), spawned lazily, kept alive for the run, and
-    respawned + retried exactly once on a dead pipe (docs/build-lifecycle-hooks.md's
-    "Persistent harness: framing and crash recovery" - no hang timeout, no
+    respawned + retried exactly once on a dead pipe (no hang timeout, no
     circuit breaker, same as that precedent).
     """
 
@@ -187,7 +185,7 @@ class _BuildHookProcess:
 # Keyed by (class_path, id). Module-level so it survives postprocess() returning -
 # build plugins are the first plugin kind whose lifetime spans that boundary
 # (after_uplift/after_run/on_error fire from entrypoint.py after postprocess()
-# has already returned; see docs/build-lifecycle-hooks.md's "Execution model").
+# has already returned).
 _process_cache: dict[tuple[str, str | None], _BuildHookProcess] = {}
 _cache_lock = Lock()
 
@@ -264,8 +262,7 @@ class BuildPlugin:
 
         Does not raise on a failed/dead-process response - the two-tier failure
         rule (run-level checkpoint aborts, per-bblock event follows the core
-        fail_on_error pattern) lives in the caller, per
-        docs/build-lifecycle-hooks.md's "Failure semantics".
+        fail_on_error pattern) lives in the caller.
         """
         proc = self._process(sandbox_dir)
         resp = proc.send(event, args)
@@ -465,7 +462,7 @@ def write_register_snapshot(sandbox_dir: Path, stage: Stage, register: dict) -> 
     """Write a register-in-progress snapshot for one Stage's before_bblock/after_bblock
     calls to a file under sandbox_dir, and return its path.
 
-    Per docs/build-lifecycle-hooks.md's "Payload per event": passing the full register
+    Passing the full register
     snapshot inline on every one of up to 5 x N before_bblock/after_bblock subprocess
     calls is wasteful, so it travels as a path instead, with the harness loading it on
     each call rather than the parent embedding it in every request. One file per stage
