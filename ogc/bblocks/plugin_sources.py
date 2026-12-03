@@ -5,6 +5,12 @@ into ``register.json``; keep that logic here so there is a single place to chang
 """
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+# PEP 508 direct reference: "name[extras] @ <url>"; whitespace around "@" is optional.
+# A package name can't contain ":" or "/", so this doesn't match "git+https://...@ref"
+# or "https://user@host/...", and requiring "://" after "@" skips invalid "name@1.0".
+_DIRECT_REF = re.compile(r'^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*(?:\[[^\]]*\])?\s*@\s*(\S+://.+)$')
 
 
 def normalize_pip(plugin: dict) -> list[str]:
@@ -24,15 +30,16 @@ def pip_to_url(pip_spec: str) -> str | None:
     # Local paths — no meaningful URL
     if pip_spec.startswith(('/', './', '../')):
         return None
-    # PEP 508 direct reference: "name @ <url>" (e.g. "name @ git+https://...@ref")
-    if ' @ ' in pip_spec:
-        return pip_to_url(pip_spec.split(' @ ', 1)[1].strip())
-    # Git URL: git+https://.../.git[@ref]
+    # PEP 508 direct reference (e.g. "name @ git+https://...@ref" or "name@git+https://...")
+    if m := _DIRECT_REF.match(pip_spec):
+        return pip_to_url(m.group(1).strip())
+    # VCS URL: git+https://.../.git[@ref][#egg=...]
     if pip_spec.startswith('git+'):
-        url = pip_spec[4:]                        # strip git+
-        url = re.sub(r'@[^@]*$', '', url)         # strip @ref
-        url = re.sub(r'\.git$', '', url.rstrip('/'))  # strip .git
-        return url
+        parts = urlsplit(pip_spec[4:])            # strip git+
+        # Strip @ref from the path only, so "git@host" in the netloc is kept
+        path = re.sub(r'@[^@]*$', '', parts.path)
+        path = re.sub(r'\.git$', '', path.rstrip('/'))  # strip .git
+        return urlunsplit((parts.scheme, parts.netloc, path, '', ''))
     # Plain archive/wheel URL
     if pip_spec.startswith(('https://', 'http://')):
         return pip_spec
