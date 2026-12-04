@@ -254,7 +254,7 @@ def apply_oas30_schema_fixes(schema: dict[str, Any]):
     return schema
 
 
-# == OpenAPI 3.0 -> 3.1 upconversion (see docs/openapi-30-upconvert.md) ==
+# == OpenAPI 3.0 -> 3.1 upconversion ==
 #
 # Inverse direction of apply_oas30_subschema_fixes/apply_oas30_schema_fixes above. Only
 # Schema Object content needs rewriting - nullable, exclusiveMinimum/Maximum, and $ref
@@ -280,7 +280,7 @@ def apply_oas31_subschema_fixes(parent: dict[str, Any], context: str = ''):
       a warning: OAS 3.0's Reference Object ignores everything but `$ref`, so a 3.0
       author who put something else there almost certainly didn't intend for it to take
       effect - and OAS 3.1 does *not* ignore $ref siblings, so left alone it would
-      silently start applying. See docs/openapi-30-upconvert.md.
+      silently start applying.
     """
     for bound_kw, excl_kw in (('minimum', 'exclusiveMinimum'), ('maximum', 'exclusiveMaximum')):
         excl_val = parent.get(excl_kw)

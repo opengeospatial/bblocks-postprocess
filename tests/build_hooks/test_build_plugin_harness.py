@@ -8,7 +8,7 @@ current interpreter is used directly as python_bin.
 Directly regression-tests the bug fixed in commit 5cda6e0: _BuildHookProcess.send()
 used to serialize requests with a bare json.dumps() and crashed (TypeError)
 whenever an argument held a raw `set` - which bblock.metadata['shaclShapes'] can
-be, when base_url is unset. See docs/build-lifecycle-hooks.md's "Post-merge fix".
+be, when base_url is unset.
 """
 import sys
 from pathlib import Path

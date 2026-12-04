@@ -21,7 +21,7 @@ from ogc.bblocks.validation import Validator, ValidationItemSourceType, Validati
     ValidationReportItem, ValidationItemSeverity, uplift
 from ogc.bblocks.validation.graph_cache import load_graph, prefetch
 from ogc.bblocks.validation.uplift import Uplifter
-from ogc.bblocks.util import load_yaml, PathOrUrl
+from ogc.bblocks.util import load_yaml, PathOrUrl, canonicalize_graph
 
 NATIVE_RDF_LANGS = {
     'application/ld+json': 'jsonld',
@@ -30,28 +30,57 @@ NATIVE_RDF_LANGS = {
 }
 
 
-def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
+def merge_closures(g: Graph, closure_graphs: Graph | Sequence[Graph] | None) -> Graph | None:
+    """
+    Returns a new graph with the data in ``g`` plus the triples of every closure graph, or None if
+    there are no (non-empty) closure graphs, in which case ``g`` can be validated as is.
+
+    This is done here and not by passing the closures to pyshacl as its ``ont_graph``: since
+    pyshacl 0.22 that only contributes RDFS/OWL axioms (classes, properties and relationships) to
+    the data graph, so closure instance data (e.g. skos:Concept members checked through sh:class)
+    would be lost.
+    """
+    closures = [closure_graphs] if isinstance(closure_graphs, Graph) else list(closure_graphs or ())
+    closures = [c for c in closures if len(c)]
+    if not closures:
+        return None
+    mixed = Graph()
+    copy_triples(g, mixed)
+    for closure in closures:
+        copy_triples(closure, mixed)
+    return mixed
+
+
+def shacl_validate(g: Graph, s: Graph, closure_graphs: Graph | Sequence[Graph] | None = None,
+                   merged: Graph | None = None) \
         -> tuple[bool, Graph, str, dict[pyshacl.Shape, Sequence[Node]]]:
+    """
+    Validates ``g`` against the shapes in ``s``, together with the triples in ``closure_graphs``.
+
+    ``merged`` can be the result of ``merge_closures(g, closure_graphs)``, so that callers
+    validating the same data against several shapes graphs build it only once. It is shared
+    between calls and left unmodified.
+    """
     # pyshacl.Validator requires its data graph wrapped in a DataGraph
     data_graph = DataGraph.from_rdflib(g)
 
     validator_data_graph = data_graph
-    validator_ont_graph = ont_graph
     validator_options = {'advanced': True}
-    if ont_graph is not None and len(ont_graph):
-        # Since pyshacl 0.22, ont_graph only contributes RDFS/OWL axioms (classes, properties and
-        # relationships) to the data graph, so closure instance data (e.g. skos:Concept members
-        # checked through sh:class) would be lost. Mix the whole closure into a private copy of
-        # the data instead, as earlier pyshacl versions did. The copy is ours to modify, so
-        # SHACL-AF rules can run in place without pyshacl cloning it again.
-        mixed = Graph()
-        copy_triples(g, mixed)
-        copy_triples(ont_graph, mixed)
-        validator_data_graph = DataGraph.from_rdflib(mixed)
-        validator_ont_graph = None
+    if merged is None:
+        merged = merge_closures(g, closure_graphs)
+        private_merge = True
+    else:
+        private_merge = False
+    if merged is not None:
+        if not private_merge and any(s.triples((None, SH_RULE, None))):
+            # SHACL-AF rules add the triples they infer to the data graph, which would leak into
+            # the validation against the next shapes graph
+            merged = copy_triples(merged, Graph())
+        # The mixed graph is ours to modify, so pyshacl does not need to clone it again
+        validator_data_graph = DataGraph.from_rdflib(merged)
         validator_options['inplace'] = True
 
-    validator = pyshacl.Validator(validator_data_graph, shacl_graph=s, ont_graph=validator_ont_graph,
+    validator = pyshacl.Validator(validator_data_graph, shacl_graph=s, ont_graph=None,
                                   options=validator_options)
     # Focus nodes are reported against the example's own data, not the mixed-in closure
     focus_nodes: dict[pyshacl.Shape, Sequence[Node]] = {shape: shape.focus_nodes(data_graph)
@@ -62,6 +91,7 @@ def shacl_validate(g: Graph, s: Graph, ont_graph: Graph | None = None) \
 
 
 SH = Namespace('http://www.w3.org/ns/shacl#')
+SH_RULE = SH.rule
 
 _SHACL_SEVERITY = {
     SH.Violation: ValidationItemSeverity.ERROR,
@@ -333,13 +363,14 @@ class RdfValidator(Validator):
         prefetch((f for files in inherited_shacl_shapes.values() for f in files), fmt='turtle')
         for shacl_bblock in list(inherited_shacl_shapes.keys()):
             bblock_shacl_files = set()
-            for shacl_file in inherited_shacl_shapes[shacl_bblock]:
+            # Sets have no stable iteration order, which would reshuffle the report sections
+            for shacl_file in sorted(inherited_shacl_shapes[shacl_bblock], key=str):
                 if isinstance(shacl_file, Path) or (isinstance(shacl_file, str) and not is_url(shacl_file)):
                     # assume file
                     shacl_file = str(os.path.relpath(bblock.files_path / shacl_file))
                 bblock_shacl_files.add(shacl_file)
                 try:
-                    self.shacl_graphs[shacl_file] = load_graph(Graph(), shacl_file, fmt='turtle')
+                    self.shacl_graphs[shacl_file] = canonicalize_graph(load_graph(Graph(), shacl_file, fmt='turtle'))
                 except HTTPError as e:
                     self.shacl_errors.append(f"Error retrieving {e.url}: {e}")
                 except Exception as e:
@@ -571,7 +602,8 @@ class RdfValidator(Validator):
                 ))
                 return
 
-        return graph
+        # Deterministic blank node labels, so that serialized output and reports are reproducible
+        return canonicalize_graph(graph)
 
     def validate(self, filename: Path, output_filename: Path, report: ValidationReportItem,
                  contents: str | None = None,
@@ -683,19 +715,24 @@ class RdfValidator(Validator):
                                              for c in additional_shacl_closures]
 
             shacl_errors_found = False
+
+            # The block's closure graph is read-only here, so it is used as is; only the snippet's
+            # own closures (if any) need a graph of their own
+            closure_graphs = [self.closure_graph] if self.closure_graph else []
+            if additional_shacl_closures:
+                snippet_closure_graph = Graph()
+                for additional_shacl_closure in additional_shacl_closures:
+                    if additional_shacl_closure not in self.closure_graph_sources:
+                        load_graph(snippet_closure_graph, additional_shacl_closure)
+                closure_graphs.append(snippet_closure_graph)
+            # Same data and closures for every shapes graph: merge them only once
+            merged = merge_closures(graph, closure_graphs)
+
             for shacl_file, shacl_graph in self.shacl_graphs.items():
 
                 try:
-                    ont_graph = Graph()
-                    if additional_shacl_closures:
-                        for additional_shacl_closure in additional_shacl_closures:
-                            if additional_shacl_closure not in self.closure_graph_sources:
-                                load_graph(ont_graph, additional_shacl_closure)
-                    if self.closure_graph:
-                        copy_triples(self.closure_graph, ont_graph)
-
                     shacl_conforms, shacl_result, shacl_report, focus_nodes = shacl_validate(
-                        graph, shacl_graph, ont_graph=ont_graph)
+                        graph, shacl_graph, closure_graphs, merged=merged)
 
                     results = shacl_results(shacl_result)
                     if not results and not shacl_conforms:
@@ -709,7 +746,7 @@ class RdfValidator(Validator):
                             payload={
                                 'op': 'shacl-report',
                                 'shaclFile': str(shacl_file),
-                                'graph': shacl_result.serialize(),
+                                'graph': canonicalize_graph(shacl_result).serialize(),
                             }
                         ))
                     else:
@@ -727,7 +764,7 @@ class RdfValidator(Validator):
                             payload={
                                 'op': 'shacl-report',
                                 'shaclFile': str(shacl_file),
-                                'graph': shacl_result.serialize(),
+                                'graph': canonicalize_graph(shacl_result).serialize(),
                             }
                         ))
                         for result in results:
@@ -748,34 +785,35 @@ class RdfValidator(Validator):
                             logging.warning("SHACL advisory results for %s (not failing: shacl.allow-warnings)",
                                             shacl_file)
                     if focus_nodes:
-                        focus_nodes_report = ''
-                        focus_nodes_payload = {}
+                        # (shape label, report line, payload) per shape, sorted afterwards: the
+                        # order of the shapes and of their focus nodes comes from set/dict
+                        # iteration, which is not stable between runs
+                        shape_entries = []
                         for shape, shape_focus_nodes in focus_nodes.items():
-                            g = Graph()
-                            for t in shacl_graph.triples((shape.node, None, None)):
-                                g.add(t)
                             focus_nodes_str = '/'.join(format_node(shacl_graph, n)
                                                        for n in
                                                        (find_closest_uri(shacl_graph, shape.node) or (shape.node,)))
-                            focus_nodes_payload[focus_nodes_str] = {
-                                'nodes': [],
-                            }
-                            focus_nodes_report += f" - Shape {focus_nodes_str}"
+                            shape_payload = {'nodes': []}
+                            line = f" - Shape {focus_nodes_str}"
                             shape_path = shape.path()
                             if shape_path:
                                 shape_path = format_node(shacl_graph, shape_path)
-                                focus_nodes_report += f" (path {shape_path})"
-                                focus_nodes_payload[focus_nodes_str]['path'] = shape_path
-                            focus_nodes_report += ": "
+                                line += f" (path {shape_path})"
+                                shape_payload['path'] = shape_path
+                            line += ": "
                             if not shape_focus_nodes:
-                                focus_nodes_report += '*none*'
+                                line += '*none*'
                             else:
-                                fmt_shape_focus_nodes = ['/'.join(format_node(graph, n)
-                                                                  for n in (find_closest_uri(graph, fn) or (fn,)))
-                                                         for fn in shape_focus_nodes]
-                                focus_nodes_report += ','.join(fmt_shape_focus_nodes)
-                                focus_nodes_payload[focus_nodes_str]['nodes'] = fmt_shape_focus_nodes
-                            focus_nodes_report += "\n"
+                                fmt_shape_focus_nodes = sorted(
+                                    '/'.join(format_node(graph, n)
+                                             for n in (find_closest_uri(graph, fn) or (fn,)))
+                                    for fn in shape_focus_nodes)
+                                line += ','.join(fmt_shape_focus_nodes)
+                                shape_payload['nodes'] = fmt_shape_focus_nodes
+                            shape_entries.append((line, focus_nodes_str, shape_payload))
+                        shape_entries.sort(key=lambda e: e[0])
+                        focus_nodes_report = ''.join(f"{line}\n" for line, _, _ in shape_entries)
+                        focus_nodes_payload = {label: payload for _, label, payload in shape_entries}
 
                         report.add_entry(ValidationReportEntry(
                             section=ValidationReportSection.SHACL,

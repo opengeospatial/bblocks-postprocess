@@ -140,6 +140,8 @@ jobs:
       deploy_mode: ${{ steps.deploy-config.outputs.mode }}
       sparql_config: ${{ steps.deploy-viewer.outputs.sparql_config }}
       register_url: ${{ steps.get-pages-url.outputs.result }}/${{ inputs.register_file }}
+      base_url: ${{ steps.get-pages-url.outputs.result }}
+      published_ref: ${{ steps.publish-branch.outputs.sha || steps.source-commit.outputs.sha }}
 
     steps:
       - name: Checkout repository
@@ -354,6 +356,10 @@ jobs:
         uses: EndBug/add-and-commit@v10
         with:
           message: Building blocks postprocessing
+      - name: Record published commit
+        id: source-commit
+        if: ${{ steps.deploy-config.outputs.mode != 'branch' }}
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Save bblocks sandbox cache
         if: ${{ !inputs.skip-build }}
         uses: actions/cache/save@v6
@@ -508,6 +514,7 @@ jobs:
         with:
           path: .
       - name: Publish to branch
+        id: publish-branch
         if: ${{ !inputs.skip-pages && steps.deploy-config.outputs.mode == 'branch' }}
         env:
           PAGES_BRANCH: ${{ steps.deploy-config.outputs.branch }}
@@ -552,25 +559,7 @@ jobs:
                 commit -q -m "Building blocks postprocessing" -m "Source: ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
             git push origin "HEAD:refs/heads/${PAGES_BRANCH}"
           fi
-      - name: Wait for Pages to serve the new register
-        # Only needed by upload-to-triplestore, which fetches the published register.json
-        if: ${{ github.event.repository.has_pages && !inputs.skip-pages && steps.deploy-config.outputs.mode == 'branch' && inputs.enable_sparql == 'true' && steps.deploy-viewer.outputs.sparql_config != 'null' && steps.deploy-viewer.outputs.sparql_config != 'false' }}
-        env:
-          REGISTER_URL: ${{ steps.get-pages-url.outputs.result }}/${{ inputs.register_file }}
-          REGISTER_FILE: ${{ inputs.register_file }}
-        run: |
-          EXPECTED="$(sha256sum "$REGISTER_FILE" | cut -d' ' -f1)"
-          for i in $(seq 1 40); do
-            ACTUAL="$(curl -fsSL "${REGISTER_URL}?_=${RANDOM}" | sha256sum | cut -d' ' -f1 || true)"
-            if [ "$ACTUAL" = "$EXPECTED" ]; then
-              echo "Published register is up to date"
-              exit 0
-            fi
-            echo "Waiting for ${REGISTER_URL} to be updated (attempt $i)..."
-            sleep 15
-          done
-          echo "::error::Timed out waiting for GitHub Pages to serve the updated register"
-          exit 1
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   # Separate job so that the github-pages environment (and its deployment branch protection
   # rules) only applies to deploy.mode "artifact"; a skipped job never evaluates it
   deploy-pages:
@@ -587,11 +576,14 @@ jobs:
   upload-to-triplestore:
     needs: [validate-and-process, deploy-pages]
     # deploy-pages is skipped in branch mode, so always() is needed for this job to run at all
-    if: ${{ always() && needs.validate-and-process.result == 'success' && needs.deploy-pages.result != 'failure' && needs.deploy-pages.result != 'cancelled' && github.event.repository.has_pages && !inputs.skip-pages && needs.validate-and-process.outputs.register_url }}
+    if: ${{ always() && needs.validate-and-process.result == 'success' && needs.deploy-pages.result != 'failure' && needs.deploy-pages.result != 'cancelled' && (needs.validate-and-process.outputs.deploy_mode == 'branch' || github.event.repository.has_pages) && !inputs.skip-pages && inputs.enable_sparql == 'true' && needs.validate-and-process.outputs.register_url }}
     uses: ./.github/workflows/upload-to-triplestore.yml
     with:
       sparql_config: ${{ needs.validate-and-process.outputs.sparql_config }}
       register_url: ${{ needs.validate-and-process.outputs.register_url }}
+      register_file: ${{ inputs.register_file }}
+      base_url: ${{ needs.validate-and-process.outputs.base_url }}
+      ref: ${{ needs.validate-and-process.outputs.published_ref }}
     secrets:
       sparql_username: ${{ secrets.sparql_username }}
       sparql_password: ${{ secrets.sparql_password }}

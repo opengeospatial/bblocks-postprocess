@@ -233,8 +233,8 @@ class Extender:
         components.callbacks is out of scope entirely (recurses the whole document
         shape); securitySchemes aren't $ref-able per the OAS spec.
 
-        A 3.0 base document is upconverted to 3.1 first (oas30_to_oas31, oas30.py) - see
-        docs/openapi-30-upconvert.md - since the substitution walk below depends on 2020-12
+        A 3.0 base document is upconverted to 3.1 first (oas30_to_oas31, oas30.py)
+        since the substitution walk below depends on 2020-12
         JSON Schema alignment, which 3.0 Schema Objects predate.
         """
         version = str(root_schema.full_contents.get('openapi', ''))
@@ -387,8 +387,7 @@ class Extender:
         siblings) pointing at a declared extension source. Unlike Schema Object slots
         (_substitute_schema_slot), OAS has no composition mechanism for these kinds, so
         a match is a pure swap: the target replaces the whole slot, with no "valid as
-        both" guarantee - see the "Component substitution" warning in
-        docs/openapi-extension-points.md. Inline (non-$ref) content is never a match:
+        both" guarantee. Inline (non-$ref) content is never a match:
         only bare Reference Object slots are chased for these kinds. Returns True if a
         substitution was applied, so callers can skip descending further into the slot.
         """
@@ -416,8 +415,8 @@ class Extender:
         and splice that copy in as container[key] only if process_inline_fn reports a
         change - otherwise leave the original $ref untouched. This is what lets a schema
         substitution reach *inside* an externally-$ref'd Response/Parameter/RequestBody/
-        Header/Path Item object, rather than only matching it as a whole (see "Planned v2"
-        in docs/openapi-extension-points.md). Loop-safe via schema_resolver's existing
+        Header/Path Item object, rather than only matching it as a
+        whole. Loop-safe via schema_resolver's existing
         cycle handling (return_none_on_loop=True) - not new protection.
         """
         slot = container[key]
@@ -547,8 +546,8 @@ class Extender:
         sources in place - Schema Object slots via substitute_extensions/allOf-wrap,
         every other OAS reference-slot kind (Parameter, Header, RequestBody, Response,
         Example, Link, Path Item) via a pure-swap bare-$ref match. components.callbacks
-        and securitySchemes are not visited (out of scope, per
-        docs/openapi-extension-points.md - callbacks recurse the whole document shape,
+        and securitySchemes are not visited (out of scope:
+        callbacks recurse the whole document shape,
         and security schemes aren't $ref-able at all).
         """
         components = document.get('components') or {}

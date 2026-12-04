@@ -12,6 +12,7 @@ import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
+from ogc.bblocks import sparql_cache
 from ogc.bblocks.log import setup_logging, log_indent
 
 from ogc.bblocks import postprocess as postprocess_module
@@ -36,6 +37,8 @@ uplift_context_file = Path(__file__).parent / 'register-context.yaml'
 version_file = Path(__file__).parent / '_VERSION'
 
 if __name__ == '__main__':
+
+    sparql_cache.install()
 
     parser = ArgumentParser()
 
@@ -447,7 +450,8 @@ if __name__ == '__main__':
                                  jsonld_fn=register_jsonld_fn,
                                  ttl_fn=register_ttl_fn,
                                  provenance_base_uri=args.base_url,
-                                 transform_args=uplift_args)
+                                 transform_args=uplift_args,
+                                 canonicalize=True)
 
         if build_plugins:
             dispatch_after_uplift(build_plugins, sandbox_dir, _hook_register(), hook_context)

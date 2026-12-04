@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shutil
 import os.path
 import subprocess
@@ -19,6 +18,7 @@ from urllib.parse import urljoin
 import yaml
 
 from ogc.bblocks.log import run_logged, log_indent
+from ogc.bblocks.plugin_sources import normalize_pip, plugin_source_fields
 from ogc.bblocks.sandbox import ensure_venv, venv_needs_recreate, pip_slug, pip_install_cached
 
 from ogc.bblocks import mimetypes
@@ -46,28 +46,6 @@ def _rel(path: Path | str | None, cwd: Path) -> str | None:
     except ValueError:
         return str(p)
 
-
-def _pip_to_url(pip_spec: str) -> str | None:
-    """Derive a human-facing URL from a pip install specifier, or None if not applicable."""
-    if not pip_spec:
-        return None
-    # Local paths — no meaningful URL
-    if pip_spec.startswith(('/', './', '../')):
-        return None
-    # Git URL: git+https://.../.git[@ref]
-    if pip_spec.startswith('git+'):
-        url = pip_spec[4:]                        # strip git+
-        url = re.sub(r'@[^@]*$', '', url)         # strip @ref
-        url = re.sub(r'\.git$', '', url.rstrip('/'))  # strip .git
-        return url
-    # Plain archive/wheel URL
-    if pip_spec.startswith(('https://', 'http://')):
-        return pip_spec
-    # Standard package name, possibly with version specifier or extras
-    name = re.split(r'[>=<!~\[@\s]', pip_spec)[0].strip()
-    if name:
-        return f'https://pypi.org/project/{name}'
-    return None
 
 _PLUGINS_FILE = 'transform-plugins.yml'
 _BBLOCKS_CONFIG_NAMES = ('bblocks-config.yaml', 'bblocks-config.yml')
@@ -222,9 +200,7 @@ def load_transform_plugins(sandbox_dir: Path,
     output_plugins = []
 
     for plugin in plugin_entries:
-        pip_deps = plugin.get('pip', [])
-        if isinstance(pip_deps, str):
-            pip_deps = [pip_deps]
+        pip_deps = normalize_pip(plugin)
 
         modules = plugin.get('modules', [])
         if isinstance(modules, str):
@@ -268,15 +244,7 @@ def load_transform_plugins(sandbox_dir: Path,
 
         if output_modules:
             output_entry = {'modules': output_modules}
-            original_pip = plugin.get('pip')
-            if original_pip:
-                output_entry['pip'] = original_pip
-                if explicit_url := plugin.get('url'):
-                    output_entry['urls'] = [explicit_url]
-                else:
-                    urls = [u for s in pip_deps for u in [_pip_to_url(s)] if u]
-                    if urls:
-                        output_entry['urls'] = urls
+            output_entry.update(plugin_source_fields(plugin))
             output_plugins.append(output_entry)
 
     return output_plugins
@@ -297,10 +265,7 @@ def cleanup_sandbox(sandbox_dir: Path, bblocks: list[BuildingBlock]) -> None:
         expected_slugs: set[str] = set()
         for section in _PLUGIN_SECTIONS:
             for plugin in read_plugin_entries(section):
-                pip_deps = plugin.get('pip', [])
-                if isinstance(pip_deps, str):
-                    pip_deps = [pip_deps]
-                expected_slugs.add(pip_slug(pip_deps))
+                expected_slugs.add(pip_slug(normalize_pip(plugin)))
         for child in plugins_dir.iterdir():
             if child.is_dir() and child.name not in expected_slugs:
                 logger.info("Removing stale plugin sandbox: %s", child.name)

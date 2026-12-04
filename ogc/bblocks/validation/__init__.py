@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
@@ -102,7 +101,6 @@ class ValidationReportItem:
     def write_text(self, bblock: BuildingBlock, report_fn: Path):
         with open(report_fn, 'w') as f:
             f.write(f"Validation report for {bblock.identifier} - {bblock.name}\n")
-            f.write(f"Generated {datetime.now(timezone.utc).astimezone().isoformat()}\n")
             for section in ValidationReportSection:
                 entries = self._sections.get(section)
                 if not entries:

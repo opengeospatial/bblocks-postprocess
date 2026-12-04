@@ -64,8 +64,7 @@ def test_load_build_plugins_register_entry_derives_url_from_pip(tmp_path, monkey
     _, entries = load_build_plugins(tmp_path)
     assert entries == [{
         'classes': ['pkg.mod.ClassA'],
-        'pip': ['my-package==1.0'],
-        'urls': ['https://pypi.org/project/my-package'],
+        'pip': [{'spec': 'my-package==1.0', 'url': 'https://pypi.org/project/my-package'}],
     }]
 
 
@@ -74,7 +73,8 @@ def test_load_build_plugins_register_entry_prefers_explicit_url(tmp_path, monkey
                         lambda section: _entries(classes=['pkg.mod.ClassA'], pip=['my-package==1.0'],
                                                  url='https://example.com/my-package'))
     _, entries = load_build_plugins(tmp_path)
-    assert entries[0]['urls'] == ['https://example.com/my-package']
+    assert entries[0]['url'] == 'https://example.com/my-package'
+    assert entries[0]['pip'] == [{'spec': 'my-package==1.0', 'url': 'https://pypi.org/project/my-package'}]
 
 
 def test_load_build_plugins_memoizes_per_sandbox_dir(tmp_path, monkeypatch):

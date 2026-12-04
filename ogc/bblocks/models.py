@@ -1081,7 +1081,7 @@ class BuildingBlockRegister:
         order here is significant - steps must run children-before-parents, so this is a genuine
         postorder traversal with "already emitted" (not "already visited in this path") dedup: a
         diamond-shared dependency's steps are collected exactly once, at the earliest point its own
-        subtree is fully resolved. See docs/inheritable-post-uplift-steps.md.
+        subtree is fully resolved.
         """
         if identifier in self.bblocks:
             root_semantic_uplift = self.bblocks[identifier].semantic_uplift

@@ -29,8 +29,7 @@ return a value to feed back into the pipeline (e.g. after_register); for
 every other event it is always null and purely informational.
 
 For `before_bblock`/`after_bblock`, the wire request carries a `registerPath` field
-instead of an inline `register` (per docs/build-lifecycle-hooks.md's "Payload per
-event") - the harness loads that file itself before calling the plugin method, so the
+instead of an inline `register` - the harness loads that file itself before calling the plugin method, so the
 plugin's `before_bblock(self, stage, bblock, register, context)` method still just sees
 a plain `register` dict, same shape as every other event.
 

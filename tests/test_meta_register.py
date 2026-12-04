@@ -1,5 +1,4 @@
-"""Tests for ogc.bblocks.meta_register's `@org/register` import alias resolution
-(docs/meta-register-import-aliases.md)."""
+"""Tests for ogc.bblocks.meta_register's `@org/register` import alias resolution."""
 import json
 from datetime import datetime, timedelta, timezone
 

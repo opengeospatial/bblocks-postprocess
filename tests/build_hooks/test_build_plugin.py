@@ -1,6 +1,5 @@
 """Unit tests for ogc.bblocks.build_hooks.plugin's dispatch logic: seam ordering, after_register mutation
-chaining, and the before_bblock/after_bblock two-tier failure rule from
-docs/build-lifecycle-hooks.md's "Failure semantics".
+chaining, and the before_bblock/after_bblock two-tier failure rule.
 
 Dispatch is exercised against fake plugin objects (a `class_path` attribute
 plus a `dispatch(sandbox_dir, event, args)` method - the same surface

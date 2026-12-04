@@ -47,8 +47,7 @@ class Uplifter:
         return self._run_steps('pre', report, json_doc, self.bblock.semantic_uplift.get('additionalSteps', ()))
 
     def post_uplift(self, report: ValidationReportItem, g: Graph):
-        # Inherited steps run before this bblock's own local ones - see "Pipeline order" in
-        # docs/inheritable-post-uplift-steps.md.
+        # Inherited steps run before this bblock's own local ones.
         g = self._run_steps('post', report, g, self.inherited_post_steps)
         return self._run_steps('post', report, g, self.bblock.semantic_uplift.get('additionalSteps', ()))
 
