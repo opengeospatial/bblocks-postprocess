@@ -11,17 +11,20 @@ concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  IMAGE: ghcr.io/opengeospatial/bblocks-postprocess
+
 jobs:
   test:
     uses: ./.github/workflows/pytest.yml
 
-  docker:
+  # Computed once, so that both platform images record the same build info
+  prepare:
     needs: test
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
-
+    outputs:
+      git-info: ${{ steps.env-variables.outputs.BBP_GIT_INFO }}
+      template-ref: ${{ steps.env-variables.outputs.BBP_TEMPLATE_REF }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -30,9 +33,34 @@ jobs:
         id: env-variables
         run: |
           echo "BBP_GIT_INFO=$(git rev-parse HEAD) $(date --iso-8601=seconds)" >> "$GITHUB_OUTPUT"
-          git rev-parse HEAD > ogc/bblocks/_VERSION
           # Lets the cached bblocks-template layer be rebuilt when the template changes
           echo "BBP_TEMPLATE_REF=$(git ls-remote https://github.com/opengeospatial/bblocks-template.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+
+  # Each platform is built natively on its own runner (no QEMU emulation) and pushed by digest only;
+  # the merge job then tags a single multi-platform image pointing to both
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Write version file
+        run: git rev-parse HEAD > ogc/bblocks/_VERSION
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -44,11 +72,78 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels) for Docker
+      - name: Extract metadata (labels) for Docker
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/opengeospatial/bblocks-postprocess
+          images: ${{ env.IMAGE }}
+
+      - name: Build and push Docker image by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            BBP_GIT_INFO=${{ needs.prepare.outputs.git-info }}
+            BBP_TEMPLATE_REF=${{ needs.prepare.outputs.template-ref }}
+          # Layer cache kept in the registry, so that releases only push the layers that changed.
+          # One cache per platform: a shared one would be overwritten by whichever job finishes last
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max
+
+      - name: Smoke-test the image
+        run: docker run --rm "${IMAGE}@${{ steps.build.outputs.digest }}" --help > /dev/null
+
+      - name: Export digest
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags) for Docker
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -56,19 +151,16 @@ jobs:
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v1.') }}
             type=raw,value=v1,enable=${{ startsWith(github.ref, 'refs/tags/v1.') }}
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            BBP_GIT_INFO=${{ steps.env-variables.outputs.BBP_GIT_INFO }}
-            BBP_TEMPLATE_REF=${{ steps.env-variables.outputs.BBP_TEMPLATE_REF }}
-          # Layer cache kept in the registry, so that releases only push the layers that changed
-          cache-from: type=registry,ref=ghcr.io/opengeospatial/bblocks-postprocess:buildcache
-          cache-to: type=registry,ref=ghcr.io/opengeospatial/bblocks-postprocess:buildcache,mode=max
+      # All tags are applied in a single step, to the multi-platform image
+      - name: Create and push multi-platform image
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "${IMAGE}@sha256:%s " *)
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect "${IMAGE}:${{ steps.meta.outputs.version }}"
 
       - name: Force-move v1 tag to this release
         if: startsWith(github.ref, 'refs/tags/v1.')
