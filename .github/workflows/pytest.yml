@@ -8,6 +8,7 @@ on:
     paths:
       - 'ogc/**'
       - 'tests/**'
+      - 'requirements-base.txt'
       - 'requirements.txt'
       - 'requirements-dev.txt'
       - 'pytest.ini'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'ogc/**'
       - 'tests/**'
+      - 'requirements-base.txt'
       - 'requirements.txt'
       - 'requirements-dev.txt'
       - 'pytest.ini'

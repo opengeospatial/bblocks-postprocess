@@ -135,9 +135,10 @@ This cross-repo propagation is for changes that have actually shipped (merged to
 
 ## Dependencies
 
-- **Python**: ogc-na-tools (semantic annotation + RDF), pyshacl (pinned exactly; see `requirements.txt`), rdflib (custom fork `avillar/rdflib@7.x`), jsonschema, mako, requests
+- **Python**: ogc-na-tools (semantic annotation + RDF), pyshacl (pinned exactly; see `requirements-base.txt`), rdflib (custom fork `avillar/rdflib@7.x`), jsonschema, mako, requests
 - **Node.js**: `jsonld` package (for JSON-LD processing)
 - Install: `pip install -r requirements.txt && npm install`
+- `requirements-base.txt` holds third-party dependencies (and the rdflib fork); `requirements.txt` includes it and adds our own frequently-bumped packages (ogc-na). The Dockerfile installs them as two layers, so bumping ogc-na only rebuilds the small second one. Declare every package the code imports directly in `requirements-base.txt`, even if something else already pulls it in.
 
 ## CI/CD
 

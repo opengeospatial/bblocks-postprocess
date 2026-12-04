@@ -13,6 +13,11 @@ RUN apt-get update && \
     git config --system --add safe.directory '*'
 
 # Copied only now so that changing the requirements does not rebuild the (large) system packages layer
+COPY requirements-base.txt /
+RUN /venv/bin/python -m pip install -r /requirements-base.txt
+# Our own packages (ogc-na), in a separate small layer so that bumping them does not rebuild the one above.
+# Installing the whole requirements.txt again (instead of only ogc-na) keeps the pins of requirements-base.txt
+# in force: anything already installed is kept, and a conflicting new ogc-na fails the build
 COPY requirements.txt /
 RUN /venv/bin/python -m pip install -r /requirements.txt
 

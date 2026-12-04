@@ -1,35 +1,5 @@
-asciidoc
-pyyaml~=6.0
-Mako~=1.3.12
-jsonschema>=4.18,<5
-ogc-na>=0.6.2
-requests~=2.33.0
-pyparsing~=3.1
-# Pinned exactly: validation/rdf.py relies on pyshacl internals (Validator/DataGraph,
-# Shape.focus_nodes, ShapesGraph.shapes) and on the pre-0.22 closure semantics worked around
-# in shacl_validate(), so re-verify both before bumping
-pyshacl==0.40.1
-# Includes rdflib fixes. Pinned to a commit of the fork's 7.x branch (not the branch itself) so that the
-# Docker image, which caches this install, only picks up fork changes when this line is updated
-rdflib @ git+https://github.com/avillar/rdflib.git@2a006d2c329ccf003c8706fe96db1230e8c7dafb#egg=rdflib
-jsonref~=1.1.0
-networkx~=3.1
-jq~=1.6
-pathvalidate==3.2.0
-jsonpointer~=2.4
-lxml~=6.1.0
-pyld
-jsonpath-ng
+-r requirements-base.txt
 
-# mkdocs
-mkdocs>=1.4.2
-mkdocs-autorefs
-mkdocs-gen-files
-mkdocs-literate-nav
-mkdocs-material
-mkdocs-material-extensions
-mkdocs-pymdownx-material-extras
-mkdocs-section-index
-mkdocstrings
-mkdocstrings-python
-mkdocs-markdownextradata-plugin
+# Our own packages, which change more often (bump the version to pick up a fix: the Docker layer
+# installing them is only rebuilt when this file changes)
+ogc-na>=0.6.2
