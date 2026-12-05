@@ -33,6 +33,7 @@ class Validator(ABC):
 class ValidationItemSourceType(Enum):
     TEST_RESOURCE = 'Test resource'
     EXAMPLE = 'Example'
+    TRANSFORM = 'Transform'
     TRANSFORM_OUTPUT = 'Transform output'
     JSONLD_CONTEXT = 'JSON-LD context'
 
@@ -46,6 +47,7 @@ class ValidationReportSection(Enum):
     SHACL = 'SHACL'
     SEMANTIC_UPLIFT = 'Semantic Uplift'
     PLUGIN = 'Plugin'
+    TRANSFORM = 'Transform'
     UNKNOWN = 'Unknown errors'
 
 
@@ -65,6 +67,7 @@ class ValidationItemSource:
     require_fail: bool = False
     source_url: str | None = None
     transform_id: str | None = None
+    profile_id: str | None = None
 
 
 @dataclasses.dataclass

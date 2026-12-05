@@ -27,6 +27,8 @@ from ogc.bblocks.transformers import transformers
 from ogc.bblocks.util import sanitize_filename
 from ogc.na.util import is_url
 from ogc.bblocks.validate import validate_transform_output, report_to_dict
+from ogc.bblocks.validation import ValidationItemSeverity, ValidationItemSource, ValidationItemSourceType, \
+    ValidationReportEntry, ValidationReportItem, ValidationReportSection
 
 _SUBPROCESS_TRANSFORM_TYPES = ('python', 'node')
 _PERMISSION_CHECKED_TYPES = frozenset({'python', 'node', 'xslt'})
@@ -401,6 +403,42 @@ def _build_transforms_registry(bblocks_register: BuildingBlockRegister, cwd: Pat
     return registry
 
 
+def _transform_report_item(transform_id: str,
+                           message: str,
+                           is_error: bool,
+                           source_type: ValidationItemSourceType = ValidationItemSourceType.TRANSFORM,
+                           example_index: int | None = None,
+                           snippet_index: int | None = None,
+                           profile_id: str | None = None,
+                           filename: Path | None = None,
+                           exception: str | None = None) -> ValidationReportItem:
+    """Builds a report item with a single entry about a transform (run, skip or output validation).
+
+    example_index/snippet_index are 1-based, like in the rest of the report items.
+    """
+    item = ValidationReportItem(ValidationItemSource(
+        type=source_type,
+        filename=filename,
+        example_index=example_index,
+        snippet_index=snippet_index,
+        transform_id=transform_id,
+        profile_id=profile_id,
+    ))
+    payload = {'transformId': transform_id}
+    for key, value in (('profileId', profile_id), ('exampleIndex', example_index),
+                       ('snippetIndex', snippet_index), ('exception', exception)):
+        if value is not None:
+            payload[key] = value
+    item.add_entry(ValidationReportEntry(
+        section=ValidationReportSection.TRANSFORM,
+        message=message,
+        is_error=is_error,
+        severity=ValidationItemSeverity.ERROR if is_error else ValidationItemSeverity.INFO,
+        payload=payload,
+    ))
+    return item
+
+
 def apply_transforms(bblock: BuildingBlock,
                      outputs_path: str | Path,
                      output_subpath='transforms',
@@ -414,10 +452,18 @@ def apply_transforms(bblock: BuildingBlock,
                      transform_plugins: list[dict] | None = None,
                      allowed_transform_types: set[str] | None = None,
                      plugin_validators=(),
-                     shacl_allow_warnings=True):
+                     shacl_allow_warnings=True) -> list[ValidationReportItem]:
+    """Applies the bblock's transforms to its examples.
+
+    Returns the validation report items about the transforms themselves (failed runs, skipped
+    transforms, validation of the outputs against their declared profiles), so that the caller
+    can include them in the bblock's own validation report.
+    """
+
+    report_items: list[ValidationReportItem] = []
 
     if not bblock.transforms:
-        return
+        return report_items
 
     cwd = Path().resolve()
     output_dir = Path(outputs_path) / bblock.subdirs / output_subpath
@@ -436,6 +482,11 @@ def apply_transforms(bblock: BuildingBlock,
     # format: profile_id -> (profile_bblock, profile_subdir, [ValidationReportItem])
     profile_validation: dict[str, tuple] = {}
 
+    def _report_skip(transform_id: str, reason: str):
+        # A bblock without examples has nothing to transform, so there's nothing to report either
+        if bblock.examples:
+            report_items.append(_transform_report_item(transform_id, reason, is_error=False))
+
     # Set up isolated per-transform sandboxes before processing any snippets
     transform_sandboxes: dict[str, Path] = {}
     if sandbox_dir:
@@ -449,6 +500,7 @@ def apply_transforms(bblock: BuildingBlock,
                 and t_type not in allowed_transform_types):
             logger.info("Skipping transform '%s' (type '%s'): not permitted by user",
                         transform['id'], t_type)
+            _report_skip(transform['id'], f"Skipped: transform type '{t_type}' was not permitted by the user")
             continue
 
         deps = (transform.get('metadata') or {}).get('dependencies', {})
@@ -456,12 +508,14 @@ def apply_transforms(bblock: BuildingBlock,
             if (constraint := deps.get('python')) and not _satisfies(_PYTHON_VERSION, constraint):
                 logger.info("Skipping transform '%s': requires Python %s (running %s)",
                             transform['id'], constraint, _PYTHON_VERSION)
+                _report_skip(transform['id'], f"Skipped: requires Python {constraint} (running {_PYTHON_VERSION})")
                 continue
         elif transform.get('type') == 'node':
             node_ver = _get_node_version()
             if (constraint := deps.get('node')) and (not node_ver or not _satisfies(node_ver, constraint)):
                 logger.info("Skipping transform '%s': requires Node %s (running %s)",
                             transform['id'], constraint, node_ver or 'unknown')
+                _report_skip(transform['id'], f"Skipped: requires Node {constraint} (running {node_ver or 'unknown'})")
                 continue
 
         transformer = transformers.get(transform['type'])
@@ -469,6 +523,7 @@ def apply_transforms(bblock: BuildingBlock,
             logger.info("Skipping transform '%s': no transformer registered for type '%s'"
                         " (plugin for this type may have been denied)",
                         transform['id'], transform['type'])
+            _report_skip(transform['id'], f"Skipped: no transformer registered for type '{transform['type']}'")
         default_media_types = {
             'inputs': getattr(transformer, 'default_inputs', []),
             'outputs': getattr(transformer, 'default_outputs', []),
@@ -586,6 +641,9 @@ def apply_transforms(bblock: BuildingBlock,
                     logger.warning("Transform '%s' failed for %s example %d snippet %d: %s",
                                    transform['id'], bblock.identifier, example_id, snippet_id,
                                    result.stderr or '(no details)')
+                    report_items.append(_transform_report_item(
+                        transform['id'], result.stderr or 'Transform failed (no details)', is_error=True,
+                        example_index=example_id + 1, snippet_index=snippet_id + 1))
                 if result.stderr:
                     entry['stderr'] = result.stderr
                 if result.binary:
@@ -615,6 +673,13 @@ def apply_transforms(bblock: BuildingBlock,
                             if profile_bblock is None:
                                 logger.warning("Skipping validation against profile '%s': "
                                                "building block not found", profile_id)
+                                report_items.append(_transform_report_item(
+                                    transform['id'],
+                                    f"Cannot validate the output against profile '{profile_id}': "
+                                    f"building block not found",
+                                    is_error=True, source_type=ValidationItemSourceType.TRANSFORM_OUTPUT,
+                                    example_index=example_id + 1, snippet_index=snippet_id + 1,
+                                    profile_id=profile_id, filename=output_fn))
                                 continue
                             if not isinstance(profile_bblock, BuildingBlock):
                                 profile_bblock = ImportedBBlockProxy(profile_bblock)
@@ -639,12 +704,31 @@ def apply_transforms(bblock: BuildingBlock,
                                         plugin_validators=plugin_validators,
                                         additional_shacl_closures=snippet_closures or None,
                                         shacl_allow_warnings=shacl_allow_warnings,
+                                        example_index=example_id + 1,
+                                        snippet_index=snippet_id + 1,
                                     )
                                 except Exception as e:
                                     logger.error("Error validating transform '%s' output against "
                                                  "profile '%s': %s", transform['id'], profile_id,
                                                  e, exc_info=e)
+                                    report_items.append(_transform_report_item(
+                                        transform['id'],
+                                        f"Error validating the output against profile '{profile_id}': "
+                                        f"{type(e).__name__}: {e}",
+                                        is_error=True, source_type=ValidationItemSourceType.TRANSFORM_OUTPUT,
+                                        example_index=example_id + 1, snippet_index=snippet_id + 1,
+                                        profile_id=profile_id, filename=output_fn,
+                                        exception=type(e).__qualname__))
                                     continue
+
+                            if not report_item.failed:
+                                report_item.add_entry(ValidationReportEntry(
+                                    section=ValidationReportSection.TRANSFORM,
+                                    message=f"Transform output is valid against profile '{profile_id}'",
+                                    severity=ValidationItemSeverity.INFO,
+                                    payload={'transformId': transform['id'], 'profileId': profile_id},
+                                ))
+                            report_items.append(report_item)
 
                             if profile_id not in profile_validation:
                                 profile_validation[profile_id] = (profile_bblock, profile_subdir, [])
@@ -670,7 +754,9 @@ def apply_transforms(bblock: BuildingBlock,
                 snippet_transform_results[transform['id']] = entry
 
     # Write one consolidated _report.json per profile subdir
-    for profile_id, (profile_bblock, profile_subdir, report_items) in profile_validation.items():
-        json_report = report_to_dict(bblock=profile_bblock, items=report_items, base_url=base_url)
+    for profile_id, (profile_bblock, profile_subdir, profile_items) in profile_validation.items():
+        json_report = report_to_dict(bblock=profile_bblock, items=profile_items, base_url=base_url)
         with open(profile_subdir / '_report.json', 'w') as f:
             json.dump(json_report, f, indent=2)
+
+    return report_items

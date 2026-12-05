@@ -16,9 +16,7 @@ def get_uid():
     last_uid = f"uid-{globals()['uid']}"
     return last_uid
 get_filename = lambda s: basename(urlparse(s).path)
-%>
-<%
-def get_source_url(source):
+def get_source_url(source, report_fn):
     if source.get('sourceUrl'):
         return source['sourceUrl']
     source_fn = source['filename']
@@ -28,7 +26,97 @@ def get_source_url(source):
         return os.path.relpath(source_fn, report_fn.resolve().parent)
     return source.get('url', source_fn)
 
+
+def get_transform_title(source):
+    title = f"Transform {source.get('transformId', '')}"
+    if source.get('profileId'):
+        title += f" \u2192 profile {source['profileId']}"
+    if source.get('exampleIndex') is not None:
+        title += f" (example {source['exampleIndex']}"
+        if source.get('snippetIndex') is not None:
+            title += f", snippet {source['snippetIndex']}"
+        title += ")"
+    return title
+
 %>
+<%def name="render_item(report, item, anchor_id)">
+                                        <div class="card mb-2 validation-item ${'require-fail' if item['source']['requireFail'] else ''}" id="${e(anchor_id)}">
+                                            <div class="card-body">
+                                                <div class="card-title mb-0 anchor-container">
+                                                    <button type="button" class="btn btn-sm btn-primary collapsed"
+                                                            data-bs-toggle="collapse" data-bs-target="#${get_uid()}"
+                                                            aria-expanded="false" aria-controls="${last_uid}"
+                                                            style="--bs-btn-padding-y: .25rem; --bs-btn-padding-x: .5rem; --bs-btn-font-size: .75rem;">
+                                                        <i class="bi bi-caret-right-fill caret"></i>
+                                                        Details
+                                                    </button>
+                                                    % if item['source']['type'] in ('TRANSFORM', 'TRANSFORM_OUTPUT'):
+                                                        <span class="fw-semibold">${e(get_transform_title(item['source']))}</span>
+                                                    % elif item['source'].get('filename'):
+                                                        <a href="${e(get_source_url(item['source'], report_fn))}" target="_blank">${e(re.sub(r'.*/', '', item['source']['filename']))}</a>
+                                                    % endif
+                                                    <span class="badge bg-secondary ${e(item['source']['type'].lower())}">${e(item['source']['type'].replace('_', ' ').capitalize())}</span>
+                                                    % if item['source']['requireFail']:
+                                                        <span class="badge text-bg-info">Requires fail</span>
+                                                    % endif
+                                                    <a class="anchor" href="#${e(anchor_id)}">¶</a>
+                                                    <div class="float-end">
+                                                        % if item['result'] and item.get('hasWarnings'):
+                                                            <span class="badge text-bg-warning me-2">Passed with warnings</span>
+                                                        % elif item['result']:
+                                                            <span class="badge text-bg-success me-2">Passed</span>
+                                                        % else:
+                                                            <span class="badge text-bg-danger me-2">Failed</span>
+                                                        % endif
+                                                    </div>
+                                                </div>
+                                                <div class="card-text mt-2 validation-text collapse" id="${last_uid}">
+                                                    <div class="validation-text-inner">
+                                                        % if report.get('globalErrors'):
+                                                            <div class="font-monospace entry-message text-danger">Note: Test failed because there are global validation errors.</div>
+                                                        % endif
+                                                        % for section in item['sections']:
+                                                            % if section.get('entries'):
+                                                                    <div class="font-monospace subsection-title mt-2">${e(section['title'])}</div>
+                                                                <%
+                                                                is_plugin_section = section['name'] == 'PLUGIN'
+                                                                current_plugin = [None]
+                                                                %>
+                                                                % for entry in section.get('entries'):
+                                                                    <%
+                                                                    plugin = entry.get('plugin') if is_plugin_section else None
+                                                                    show_plugin_header = plugin and plugin != current_plugin[0]
+                                                                    if show_plugin_header:
+                                                                        current_plugin[0] = plugin
+                                                                    subsection = entry.get('subsection')
+                                                                    %>
+                                                                    % if show_plugin_header:
+                                                                        <div class="font-monospace subsection-title mt-2 text-secondary">${e(plugin)}</div>
+                                                                    % endif
+                                                                    % if subsection:
+                                                                        <div class="font-monospace subsection-title mt-1 text-muted small">${e(subsection)}</div>
+                                                                    % endif
+                                                                    <%
+                                                                    sev = entry.get('severity')
+                                                                    entry_class = ('text-warning-emphasis' if sev == 'warning'
+                                                                                   else 'text-danger' if entry['isError']
+                                                                                   else 'text-secondary' if sev == 'info' else '')
+                                                                    # Advisory results that still count as errors (shacl.allow-warnings: false)
+                                                                    advisory_error = sev in ('warning', 'info') and entry['isError']
+                                                                    %>
+                                                                    <div class="font-monospace entry-message section-${e(section['name'].lower())} ${entry_class}">\
+% if advisory_error:
+<div class="mb-1"><span class="badge text-bg-${'warning' if sev == 'warning' else 'secondary'}">${sev} (counted as error)</span></div>\
+% endif
+${e(entry['message'])}</div>
+                                                                % endfor
+                                                            % endif
+                                                        % endfor
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+</%def>
 <!doctype html>
 <html>
     <head>
@@ -166,80 +254,15 @@ def get_source_url(source):
                                         </div>
                                     % endif
                                     % for item in report['items']:
-                                        <div class="card mb-2 validation-item ${'require-fail' if item['source']['requireFail'] else ''}" id="item-${e(report['bblockId'])}-${loop.index + 1}">
-                                            <div class="card-body">
-                                                <div class="card-title mb-0 anchor-container">
-                                                    <button type="button" class="btn btn-sm btn-primary collapsed"
-                                                            data-bs-toggle="collapse" data-bs-target="#${get_uid()}"
-                                                            aria-expanded="false" aria-controls="${last_uid}"
-                                                            style="--bs-btn-padding-y: .25rem; --bs-btn-padding-x: .5rem; --bs-btn-font-size: .75rem;">
-                                                        <i class="bi bi-caret-right-fill caret"></i>
-                                                        Details
-                                                    </button>
-                                                    <a href="${e(get_source_url(item['source']))}" target="_blank">${e(re.sub(r'.*/', '', item['source']['filename']))}</a>
-                                                    <span class="badge bg-secondary ${e(item['source']['type'].lower())}">${e(item['source']['type'].replace('_', ' ').capitalize())}</span>
-                                                    % if item['source']['requireFail']:
-                                                        <span class="badge text-bg-info">Requires fail</span>
-                                                    % endif
-                                                    <a class="anchor" href="#item-${e(report['bblockId'])}-${loop.index + 1}">¶</a>
-                                                    <div class="float-end">
-                                                        % if item['result'] and item.get('hasWarnings'):
-                                                            <span class="badge text-bg-warning me-2">Passed with warnings</span>
-                                                        % elif item['result']:
-                                                            <span class="badge text-bg-success me-2">Passed</span>
-                                                        % else:
-                                                            <span class="badge text-bg-danger me-2">Failed</span>
-                                                        % endif
-                                                    </div>
-                                                </div>
-                                                <div class="card-text mt-2 validation-text collapse" id="${last_uid}">
-                                                    <div class="validation-text-inner">
-                                                        % if report.get('globalErrors'):
-                                                            <div class="font-monospace entry-message text-danger">Note: Test failed because there are global validation errors.</div>
-                                                        % endif
-                                                        % for section in item['sections']:
-                                                            % if section.get('entries'):
-                                                                    <div class="font-monospace subsection-title mt-2">${e(section['title'])}</div>
-                                                                <%
-                                                                is_plugin_section = section['name'] == 'PLUGIN'
-                                                                current_plugin = [None]
-                                                                %>
-                                                                % for entry in section.get('entries'):
-                                                                    <%
-                                                                    plugin = entry.get('plugin') if is_plugin_section else None
-                                                                    show_plugin_header = plugin and plugin != current_plugin[0]
-                                                                    if show_plugin_header:
-                                                                        current_plugin[0] = plugin
-                                                                    subsection = entry.get('subsection')
-                                                                    %>
-                                                                    % if show_plugin_header:
-                                                                        <div class="font-monospace subsection-title mt-2 text-secondary">${e(plugin)}</div>
-                                                                    % endif
-                                                                    % if subsection:
-                                                                        <div class="font-monospace subsection-title mt-1 text-muted small">${e(subsection)}</div>
-                                                                    % endif
-                                                                    <%
-                                                                    sev = entry.get('severity')
-                                                                    entry_class = ('text-warning-emphasis' if sev == 'warning'
-                                                                                   else 'text-danger' if entry['isError']
-                                                                                   else 'text-secondary' if sev == 'info' else '')
-                                                                    # Advisory results that still count as errors (shacl.allow-warnings: false)
-                                                                    advisory_error = sev in ('warning', 'info') and entry['isError']
-                                                                    %>
-                                                                    <div class="font-monospace entry-message section-${e(section['name'].lower())} ${entry_class}">\
-% if advisory_error:
-<div class="mb-1"><span class="badge text-bg-${'warning' if sev == 'warning' else 'secondary'}">${sev} (counted as error)</span></div>\
-% endif
-${e(entry['message'])}</div>
-                                                                % endfor
-                                                            % endif
-                                                        % endfor
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
+                                        ${render_item(report, item, f"item-{report['bblockId']}-{loop.index + 1}")}
                                     % endfor
-                                    % if not report.get('items') and not report.get('globalErrors'):
+                                    % if report.get('transforms'):
+                                        <h6 class="mt-3 mb-2 transforms-title">Transforms</h6>
+                                        % for item in report['transforms']:
+                                            ${render_item(report, item, f"transform-{report['bblockId']}-{loop.index + 1}")}
+                                        % endfor
+                                    % endif
+                                    % if not report.get('items') and not report.get('transforms') and not report.get('globalErrors'):
                                         <div class="alert alert-info mb-0">No tests were found for this building block.</div>
                                     % endif
                                 </div>
