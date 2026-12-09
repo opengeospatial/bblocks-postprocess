@@ -2,4 +2,4 @@
 
 # Our own packages, which change more often (bump the version to pick up a fix: the Docker layer
 # installing them is only rebuilt when this file changes)
-ogc-na>=0.6.2
+ogc-na>=0.6.3
