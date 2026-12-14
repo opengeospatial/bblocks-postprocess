@@ -21,7 +21,8 @@ python -m ogc.bblocks.entrypoint [options]
 #   --clean true|false       Delete old build directories first
 #   --steps STEPS            Comma-separated list: annotate,jsonld,tests,transforms,doc,register
 #   --filter FILTER          Process only matching building block or file
-#   --fail-on-error true|false   Exit non-zero if validation errors found
+#   --fail-on-error true|false   Abort on processing errors (e.g. a schema that cannot be annotated);
+#                                failed validations only show up in the test report, never in the exit code
 #   --skip-permissions true|false  Skip interactive prompts for transform/validator plugins (set true in CI)
 
 # Via Docker
