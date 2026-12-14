@@ -19,7 +19,6 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import pathvalidate
 import requests
 from rdflib import Graph, URIRef, BNode
-from rdflib.compare import to_canonical_graph
 from ogc.na.annotate_schema import ContextBuilder, ResolvedProperty
 from ogc.na.util import load_yaml as na_load_yaml, is_url
 
@@ -37,10 +36,69 @@ BBLOCKS_URI_PREFIX = 'bblocks://'
 _AUTO_PREFIX = re.compile(r'ns\d+')
 
 
-# rdflib's canonicalization is superlinear in the number of blank nodes (about 1s for 600 of
-# them, 7s for 1000 in a graph full of similar nodes), and can be much worse for symmetric
-# graphs: above this many, graphs are used as they are, trading output reproducibility for speed
-MAX_CANONICALIZE_BNODES = 500
+# Above these limits graphs are used as they are, trading output reproducibility for speed.
+# The node count alone doesn't bound the time, which grows quadratically with the number of nodes
+# that look alike (or that form a long chain), so the work done is limited too: it is counted in
+# node signatures computed, and 3M of them take about 5 seconds
+MAX_CANONICALIZE_BNODES = 10_000
+MAX_CANONICALIZE_WORK = 3_000_000
+
+
+def _relabel_blank_nodes(graph: Graph) -> list[tuple] | None:
+    """Return the triples of ``graph`` with blank node labels derived from its contents.
+
+    Nodes are told apart by their connections (colour refinement). When some are still tied, one
+    of them is singled out and refinement goes on, without ever backtracking. This is why it is
+    used instead of rdflib's ``to_canonical_graph``, which explores the alternatives and can take
+    practically forever on a few dozen identical nodes (e.g. repeated SHACL results).
+
+    The price is that this is not a full canonicalization: in some regular structures, tied nodes
+    are not interchangeable (e.g. blank node rings of different sizes), and the labels may then
+    differ between runs. The graph itself is always preserved.
+
+    Returns None if it would take more than ``MAX_CANONICALIZE_WORK``.
+    """
+    triples = list(graph)
+    edges: dict[BNode, list[tuple]] = {}
+    for s, p, o in triples:
+        if isinstance(s, BNode):
+            edges.setdefault(s, []).append(('>', p.n3(), o if isinstance(o, BNode) else o.n3()))
+        if isinstance(o, BNode):
+            edges.setdefault(o, []).append(('<', p.n3(), s if isinstance(s, BNode) else s.n3()))
+
+    colours = dict.fromkeys(edges, 0)
+    count = 1
+    work = 0
+    while True:
+        while True:  # refine until no group of same-coloured nodes splits any further
+            work += len(edges)
+            if work > MAX_CANONICALIZE_WORK:
+                return None
+            signatures = {
+                node: (colours[node], tuple(sorted(
+                    (direction, predicate, f'_{colours[other]:08}' if isinstance(other, BNode) else other)
+                    for direction, predicate, other in node_edges)))
+                for node, node_edges in edges.items()
+            }
+            ranks = {signature: i for i, signature in enumerate(sorted(set(signatures.values())))}
+            colours = {node: ranks[signature] for node, signature in signatures.items()}
+            if len(ranks) == count:
+                break
+            count = len(ranks)
+        if count == len(edges):
+            break
+        seen: set[int] = set()
+        tied = min(c for c in colours.values() if c in seen or seen.add(c))
+        picked = next(node for node, c in colours.items() if c == tied)
+        colours = {node: c * 2 + (node != picked) for node, c in colours.items()}
+
+    def key(term):
+        return f'_{colours[term]:08}' if isinstance(term, BNode) else term.n3()
+
+    # The digest of the whole graph keeps labels from clashing when graphs are later merged
+    digest = sha256('\n'.join(sorted(' '.join(map(key, t)) for t in triples)).encode()).hexdigest()[:16]
+    labels = {node: BNode(f'cb{digest}x{c}') for node, c in colours.items()}
+    return [(labels.get(s, s), p, labels.get(o, o)) for s, p, o in triples]
 
 
 def canonicalize_graph(graph: Graph) -> Graph:
@@ -48,12 +106,17 @@ def canonicalize_graph(graph: Graph) -> Graph:
     instead of being minted randomly on each run, so that serializing it (and anything that
     prints blank node labels) is reproducible. Namespace bindings are preserved.
 
-    Graphs with more than ``MAX_CANONICALIZE_BNODES`` blank nodes are returned unchanged
-    (and not copied), since canonicalizing them would be too slow."""
+    Graphs that would be too slow to canonicalize (see ``MAX_CANONICALIZE_BNODES`` and
+    ``MAX_CANONICALIZE_WORK``) are returned unchanged (and not copied)."""
     bnode_count = len({term for triple in graph for term in triple if isinstance(term, BNode)})
     if bnode_count > MAX_CANONICALIZE_BNODES:
         logger.info("Not canonicalizing graph with %d blank nodes (over the %d limit): "
                     "its serialization may vary between runs", bnode_count, MAX_CANONICALIZE_BNODES)
+        return graph
+    triples = _relabel_blank_nodes(graph)
+    if triples is None:
+        logger.info("Not canonicalizing graph with %d blank nodes (too many of them look alike): "
+                    "its serialization may vary between runs", bnode_count)
         return graph
     canonical = Graph()
     for prefix, ns in graph.namespaces():
@@ -62,7 +125,8 @@ def canonicalize_graph(graph: Graph) -> Graph:
             # number them again, in its own deterministic traversal order
             continue
         canonical.bind(prefix, ns, override=True, replace=True)
-    canonical += to_canonical_graph(graph)
+    for triple in triples:
+        canonical.add(triple)
     # rdflib invents prefixes (ns1, ns2...) for unbound predicate namespaces in whatever order it
     # meets them, which varies between processes: assign them here, in a fixed order
     for predicate in sorted(set(str(p) for p in canonical.predicates() if isinstance(p, URIRef))):

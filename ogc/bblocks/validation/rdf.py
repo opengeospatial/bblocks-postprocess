@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import re
 import os
 from io import StringIO
 from pathlib import Path
@@ -280,7 +281,8 @@ def format_shacl_result(result: ShaclResult, data_graph: Graph, shapes_graph: Gr
                         results_graph: Graph) -> tuple[str, dict]:
     """Build the report text and the structured payload for a single SHACL result."""
 
-    graphs = (results_graph, shapes_graph)
+    # Shapes graph first: the report graph may hold only a partial copy of a nested path
+    graphs = (shapes_graph, results_graph)
     severity_label = _SEVERITY_LABEL[result.severity] if result.severity_node in _SHACL_SEVERITY \
         else format_node(shapes_graph, result.severity_node) if result.severity_node is not None else 'Violation'
     component = format_node(shapes_graph, result.component) if result.component is not None else None
@@ -315,10 +317,28 @@ def format_shacl_result(result: ShaclResult, data_graph: Graph, shapes_graph: Gr
     return '\n'.join(lines), payload
 
 
+# Parts of log messages that change between runs, such as the converter function that rdflib
+# names when a literal cannot be parsed: "<built-in method ... at 0x7f...>"
+_LOG_CONVERTER = re.compile(r',? Converter=<[^>]*>')
+_MEMORY_ADDRESS = re.compile(r' at 0x[0-9a-fA-F]+')
+
+
+class _ReportLogFormatter(logging.Formatter):
+    """The message and, if any, the error, without tracebacks or memory addresses: this text ends
+    up in the validation reports."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        message = _LOG_CONVERTER.sub('', record.getMessage())
+        if record.exc_info and record.exc_info[1]:
+            message = f"{message}: {record.exc_info[1]}"
+        return _MEMORY_ADDRESS.sub('', message)
+
+
 class CaptureLogHandler(logging.StreamHandler):
 
     def __init__(self):
         logging.StreamHandler.__init__(self, StringIO())
+        self.setFormatter(_ReportLogFormatter())
 
     def clear(self):
         self.stream = StringIO()
@@ -396,7 +416,8 @@ class RdfValidator(Validator):
         self._shacl_closures_loaded = True
         closure_sources = self.register.get_inherited_closure_sources(self.bblock.identifier)
         prefetch(closure_sources)
-        for closure_source in closure_sources:
+        # Sorted so that the load order, and the list shown in the reports, don't change between runs
+        for closure_source in sorted(closure_sources, key=str):
             try:
                 # No format hint: sources are a mix of declared SHACL closures, ontologies
                 # (which may be RDF/XML, e.g. '.owl') and RDF data resources, so let rdflib
